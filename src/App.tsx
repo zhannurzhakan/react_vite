@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { findProduct } from '../shared/catalog.ts'
 import type { OrderResponse } from '../shared/order.ts'
 import { useCart } from './cart.ts'
+import { Header } from './components/Header.tsx'
+import { CheckIcon } from './components/Icons.tsx'
 import { Link } from './components/Link.tsx'
 import { formatPrice } from './format.ts'
 import { CartPage } from './pages/CartPage.tsx'
@@ -38,6 +40,9 @@ function App() {
     if (path === '/success' && order) {
       return (
         <div className="empty">
+          <span className="success-mark">
+            <CheckIcon />
+          </span>
           <h1>Заказ {order.orderNumber} принят</h1>
           <p>Сумма заказа: {formatPrice(order.total)}.</p>
           <p className="muted">Это демо-версия: заказ никуда не отправлен, оплата не нужна.</p>
@@ -58,18 +63,13 @@ function App() {
   }
 
   return (
-    <>
-      <header className="header">
-        <Link href="/" className="logo">
-          <span aria-hidden="true">🎄</span> {SHOP_NAME}
-        </Link>
-        <Link href="/cart" className="cart-link">
-          Корзина <span className="count">{cart.count}</span>
-        </Link>
-      </header>
-      <main>{page()}</main>
-      <footer className="footer">{SHOP_NAME} · демонстрационный магазин новогодних игрушек</footer>
-    </>
+    <div className={product ? 'shell shell-product' : 'shell'}>
+      <Header shopName={SHOP_NAME} count={cart.count} />
+      <main className="wrap">{page()}</main>
+      <footer className="footer">
+        <div className="wrap">{SHOP_NAME} · демонстрационный магазин новогодних игрушек</div>
+      </footer>
+    </div>
   )
 }
 

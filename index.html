@@ -3,9 +3,26 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f6f5f2" />
     <meta name="description" content="Новогодние игрушки: ёлочные шары, фигурки, верхушки и гирлянды." />
     <title>Ёлкина лавка — новогодние игрушки</title>
+    <script>
+      // Тема ставится до первой отрисовки, чтобы страница не мигала.
+      ;(function () {
+        var theme
+        try {
+          theme = localStorage.getItem('theme')
+        } catch (error) {}
+        if (theme !== 'light' && theme !== 'dark') {
+          theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        }
+        document.documentElement.dataset.theme = theme
+        if (theme === 'dark') {
+          document.querySelector('meta[name="theme-color"]').content = '#0d0f14'
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

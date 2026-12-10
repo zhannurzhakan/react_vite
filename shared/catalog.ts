@@ -26,7 +26,8 @@ export interface Product {
   material: string
   size: string
   badge?: 'Хит' | 'Новинка'
-  art: { shape: Shape; main: string; accent: string; background: string }
+  /** tint — цвет подложки карточки */
+  art: { shape: Shape; main: string; accent: string; tint: string }
 }
 
 export const products: Product[] = [
@@ -39,7 +40,7 @@ export const products: Product[] = [
     material: 'Стекло',
     size: '8 см',
     badge: 'Хит',
-    art: { shape: 'ball', main: '#b3243b', accent: '#f2c14e', background: '#f9e5e2' },
+    art: { shape: 'ball', main: '#b3243b', accent: '#f2c14e', tint: '#e0455e' },
   },
   {
     id: 'forest-stripes',
@@ -49,7 +50,7 @@ export const products: Product[] = [
     description: 'Изумрудный шар с нарисованными вручную золотыми полосами.',
     material: 'Стекло, роспись',
     size: '8 см',
-    art: { shape: 'stripes', main: '#1f6f50', accent: '#f2c14e', background: '#e2efe6' },
+    art: { shape: 'stripes', main: '#1f6f50', accent: '#f2c14e', tint: '#2fa377' },
   },
   {
     id: 'confetti-ball',
@@ -59,7 +60,7 @@ export const products: Product[] = [
     description: 'Матовый синий шар в белую крапинку. Не бьётся, подходит для дома с детьми.',
     material: 'Пластик',
     size: '7 см',
-    art: { shape: 'dots', main: '#2f5d9f', accent: '#ffffff', background: '#e4ecf7' },
+    art: { shape: 'dots', main: '#2f5d9f', accent: '#ffffff', tint: '#4a84d8' },
   },
   {
     id: 'first-snow',
@@ -70,7 +71,7 @@ export const products: Product[] = [
     material: 'Стекло, глиттер',
     size: '10 см',
     badge: 'Новинка',
-    art: { shape: 'snowflake', main: '#7fa7c4', accent: '#ffffff', background: '#eaf1f6' },
+    art: { shape: 'snowflake', main: '#7fa7c4', accent: '#ffffff', tint: '#74b3dd' },
   },
   {
     id: 'golden-bell',
@@ -80,7 +81,7 @@ export const products: Product[] = [
     description: 'Золотистый колокольчик с красным бантом. Тихо звенит, когда задеваешь ветку.',
     material: 'Металл',
     size: '6 см',
-    art: { shape: 'bell', main: '#d99a1e', accent: '#b3243b', background: '#fbf0d6' },
+    art: { shape: 'bell', main: '#d99a1e', accent: '#b3243b', tint: '#e8ad2f' },
   },
   {
     id: 'cedar-cone',
@@ -90,7 +91,7 @@ export const products: Product[] = [
     description: 'Шишка с лёгким инеем на чешуйках.',
     material: 'Стекло',
     size: '9 см',
-    art: { shape: 'cone', main: '#8a5a36', accent: '#f4ead8', background: '#f1e8dc' },
+    art: { shape: 'cone', main: '#8a5a36', accent: '#f4ead8', tint: '#b57d4f' },
   },
   {
     id: 'snowman',
@@ -101,7 +102,7 @@ export const products: Product[] = [
     material: 'Фарфор',
     size: '10 см',
     badge: 'Хит',
-    art: { shape: 'snowman', main: '#ffffff', accent: '#c4364c', background: '#dfeaf2' },
+    art: { shape: 'snowman', main: '#ffffff', accent: '#c4364c', tint: '#5fa8d8' },
   },
   {
     id: 'candy-cane',
@@ -111,7 +112,7 @@ export const products: Product[] = [
     description: 'Шесть красно-белых тростей, которые вешаются на ветки без ниток.',
     material: 'Пластик',
     size: '12 см',
-    art: { shape: 'cane', main: '#c4364c', accent: '#ffffff', background: '#f9e5e2' },
+    art: { shape: 'cane', main: '#c4364c', accent: '#ffffff', tint: '#e8627a' },
   },
   {
     id: 'gingerbread-house',
@@ -122,7 +123,7 @@ export const products: Product[] = [
     material: 'Керамика',
     size: '9 см',
     badge: 'Новинка',
-    art: { shape: 'house', main: '#a9662f', accent: '#ffffff', background: '#f6e9d9' },
+    art: { shape: 'house', main: '#a9662f', accent: '#ffffff', tint: '#d98a45' },
   },
   {
     id: 'star-top',
@@ -132,7 +133,7 @@ export const products: Product[] = [
     description: 'Золотая звезда на пружинном креплении для макушки ёлки.',
     material: 'Металл, глиттер',
     size: '22 см',
-    art: { shape: 'star', main: '#e7ac2b', accent: '#fff3c4', background: '#1f3d34' },
+    art: { shape: 'star', main: '#e7ac2b', accent: '#fff3c4', tint: '#f0b429' },
   },
   {
     id: 'warm-lights',
@@ -143,7 +144,7 @@ export const products: Product[] = [
     material: 'LED, медный провод',
     size: '10 м',
     badge: 'Хит',
-    art: { shape: 'garland', main: '#f5b82e', accent: '#e8554e', background: '#233a52' },
+    art: { shape: 'garland', main: '#f5b82e', accent: '#e8554e', tint: '#6f7fe0' },
   },
   {
     id: 'family-set',
@@ -153,7 +154,7 @@ export const products: Product[] = [
     description: 'Двадцать четыре шара трёх цветов в подарочной коробке.',
     material: 'Пластик',
     size: '6–8 см',
-    art: { shape: 'set', main: '#b3243b', accent: '#1f6f50', background: '#f3e9d2' },
+    art: { shape: 'set', main: '#b3243b', accent: '#1f6f50', tint: '#c9a24a' },
   },
 ]
 

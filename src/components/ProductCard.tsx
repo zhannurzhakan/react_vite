@@ -1,5 +1,6 @@
 import type { Product } from '../../shared/catalog.ts'
 import { formatPrice } from '../format.ts'
+import { PlusIcon } from './Icons.tsx'
 import { Link } from './Link.tsx'
 import { OrnamentArt } from './OrnamentArt.tsx'
 
@@ -15,20 +16,23 @@ export function ProductCard({ product, quantity, onAdd }: Props) {
   return (
     <li className="card">
       <Link href={href} className="card-picture" tabIndex={-1} aria-hidden="true">
-        <OrnamentArt product={product} />
+        <OrnamentArt product={product} decorative />
         {product.badge && <span className="badge">{product.badge}</span>}
       </Link>
       <div className="card-body">
         <h3>
           <Link href={href}>{product.name}</Link>
         </h3>
-        <p className="muted">
-          {product.material} · {product.size}
-        </p>
+        <p className="muted">{product.size}</p>
         <div className="card-footer">
           <span className="price">{formatPrice(product.price)}</span>
-          <button type="button" className="button" onClick={() => onAdd(product.id)}>
-            {quantity ? `В корзине: ${quantity}` : 'В корзину'}
+          <button
+            type="button"
+            className={quantity ? 'add add-active' : 'add'}
+            aria-label={`Добавить в корзину: ${product.name}${quantity ? ` (уже ${quantity})` : ''}`}
+            onClick={() => onAdd(product.id)}
+          >
+            {quantity || <PlusIcon />}
           </button>
         </div>
       </div>

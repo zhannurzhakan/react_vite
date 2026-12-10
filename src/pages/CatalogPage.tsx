@@ -1,6 +1,8 @@
-import { categories, products, type Category } from '../../shared/catalog.ts'
+import { categories, findProduct, products, type Category } from '../../shared/catalog.ts'
 import { FREE_DELIVERY_FROM } from '../../shared/order.ts'
 import type { Cart } from '../cart.ts'
+import { SearchIcon } from '../components/Icons.tsx'
+import { OrnamentArt } from '../components/OrnamentArt.tsx'
 import { ProductCard } from '../components/ProductCard.tsx'
 import { formatPrice } from '../format.ts'
 
@@ -18,6 +20,8 @@ interface Props {
   onFiltersChange: (filters: Filters) => void
 }
 
+const heroProducts = ['forest-stripes', 'ruby-ball', 'first-snow'].flatMap((id) => findProduct(id) ?? [])
+
 const normalize = (text: string) => text.toLowerCase().replaceAll('ё', 'е').trim()
 
 export function CatalogPage({ cart, filters, onFiltersChange }: Props) {
@@ -34,59 +38,79 @@ export function CatalogPage({ cart, filters, onFiltersChange }: Props) {
   return (
     <>
       <section className="hero">
-        <h1>Игрушки, с которых начинается Новый год</h1>
-        <p>
-          Шары, фигурки и гирлянды для вашей ёлки. Доставка бесплатно при заказе от{' '}
-          {formatPrice(FREE_DELIVERY_FROM)}.
-        </p>
-      </section>
-
-      <div className="toolbar">
-        <div className="chips" role="group" aria-label="Категория">
-          {(['Все', ...categories] as const).map((name) => (
-            <button
-              key={name}
-              type="button"
-              className="chip"
-              aria-pressed={category === name}
-              onClick={() => onFiltersChange({ ...filters, category: name })}
-            >
-              {name}
-            </button>
+        <div className="hero-art" aria-hidden="true">
+          {heroProducts.map((product) => (
+            <OrnamentArt key={product.id} product={product} decorative />
           ))}
         </div>
-        <input
-          type="search"
-          placeholder="Поиск по названию"
-          aria-label="Поиск по названию"
-          value={query}
-          onChange={(event) => onFiltersChange({ ...filters, query: event.target.value })}
-        />
-        <select
-          aria-label="Сортировка"
-          value={sort}
-          onChange={(event) => onFiltersChange({ ...filters, sort: event.target.value as Sort })}
-        >
-          <option value="popular">Сначала популярные</option>
-          <option value="cheap">Сначала дешевле</option>
-          <option value="expensive">Сначала дороже</option>
-        </select>
-      </div>
+        <div className="hero-text">
+          <h1>
+            Ёлка, на которую <span className="gradient-text">хочется смотреть</span>
+          </h1>
+          <p>Шары, фигурки и гирлянды. Бесплатная доставка от {formatPrice(FREE_DELIVERY_FROM)}.</p>
+          <a href="#catalog" className="button">
+            Выбрать игрушки
+          </a>
+        </div>
+      </section>
 
-      {visible.length ? (
-        <ul className="grid">
-          {visible.map((product) => (
-            <ProductCard
-              key={product.id}
-              product={product}
-              quantity={cart.items.find((item) => item.id === product.id)?.quantity ?? 0}
-              onAdd={cart.add}
+      <section id="catalog" className="catalog" aria-labelledby="catalog-title">
+        <div className="catalog-head">
+          <h2 id="catalog-title">
+            Каталог <span className="muted">{visible.length}</span>
+          </h2>
+          <select
+            aria-label="Сортировка"
+            value={sort}
+            onChange={(event) => onFiltersChange({ ...filters, sort: event.target.value as Sort })}
+          >
+            <option value="popular">Популярные</option>
+            <option value="cheap">Дешевле</option>
+            <option value="expensive">Дороже</option>
+          </select>
+        </div>
+
+        <div className="toolbar">
+          <label className="search">
+            <SearchIcon />
+            <input
+              type="search"
+              placeholder="Найти игрушку"
+              aria-label="Поиск по названию"
+              value={query}
+              onChange={(event) => onFiltersChange({ ...filters, query: event.target.value })}
             />
-          ))}
-        </ul>
-      ) : (
-        <p className="empty">Ничего не нашлось. Попробуйте другое название или категорию.</p>
-      )}
+          </label>
+          <div className="chips" role="group" aria-label="Категория">
+            {(['Все', ...categories] as const).map((name) => (
+              <button
+                key={name}
+                type="button"
+                className="chip"
+                aria-pressed={category === name}
+                onClick={() => onFiltersChange({ ...filters, category: name })}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {visible.length ? (
+          <ul className="grid">
+            {visible.map((product) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                quantity={cart.items.find((item) => item.id === product.id)?.quantity ?? 0}
+                onAdd={cart.add}
+              />
+            ))}
+          </ul>
+        ) : (
+          <p className="empty muted">Ничего не нашлось. Попробуйте другое название или категорию.</p>
+        )}
+      </section>
     </>
   )
 }

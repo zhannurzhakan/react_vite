@@ -11,6 +11,7 @@
     "deploy": "npm run build && cf deploy --prebuilt"
   },
   "dependencies": {
+    "@fontsource-variable/manrope": "^5.3.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

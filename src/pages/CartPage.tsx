@@ -2,6 +2,7 @@ import { useState, type SubmitEvent } from 'react'
 import { findProduct } from '../../shared/catalog.ts'
 import {
   calculateTotals,
+  FREE_DELIVERY_FROM,
   validateCustomer,
   type Customer,
   type FieldErrors,
@@ -9,11 +10,20 @@ import {
   type OrderResponse,
 } from '../../shared/order.ts'
 import type { Cart } from '../cart.ts'
+import { CloseIcon } from '../components/Icons.tsx'
 import { Link } from '../components/Link.tsx'
 import { OrnamentArt } from '../components/OrnamentArt.tsx'
+import { Stepper } from '../components/Stepper.tsx'
 import { formatPrice } from '../format.ts'
 
-const fields: { name: keyof Customer; label: string; autoComplete: string; type?: string }[] = [
+interface Field {
+  name: keyof Customer
+  label: string
+  autoComplete: string
+  type?: 'tel'
+}
+
+const fields: Field[] = [
   { name: 'name', label: 'Имя', autoComplete: 'name' },
   { name: 'phone', label: 'Телефон', autoComplete: 'tel', type: 'tel' },
   { name: 'city', label: 'Город', autoComplete: 'address-level2' },
@@ -60,7 +70,7 @@ export function CartPage({ cart, onOrdered }: Props) {
   if (!cart.items.length) {
     return (
       <div className="empty">
-        <h1>Корзина пуста</h1>
+        <h1>Корзина пока пуста</h1>
         <p>Самое время выбрать что-нибудь для ёлки.</p>
         <Link href="/" className="button">
           К игрушкам
@@ -73,43 +83,59 @@ export function CartPage({ cart, onOrdered }: Props) {
     <>
       <h1>Корзина</h1>
       <div className="checkout">
-        <ul className="lines">
-          {cart.items.map(({ id, quantity }) => {
-            const product = findProduct(id)
-            if (!product) return null
-            return (
-              <li key={id} className="line">
-                <OrnamentArt product={product} />
-                <div className="line-name">
-                  <Link href={`/product/${id}`}>{product.name}</Link>
-                  <span className="muted">{formatPrice(product.price)} за штуку</span>
-                </div>
-                <div className="stepper">
-                  <button type="button" aria-label={`Уменьшить: ${product.name}`} onClick={() => cart.setQuantity(id, quantity - 1)}>
-                    −
+        <div className="cart-items">
+          <div className="delivery">
+            <p>
+              {delivery ? (
+                <>
+                  До бесплатной доставки <b>{formatPrice(FREE_DELIVERY_FROM - subtotal)}</b>
+                </>
+              ) : (
+                <b>Доставка бесплатная</b>
+              )}
+            </p>
+            <progress max={FREE_DELIVERY_FROM} value={subtotal} aria-label="До бесплатной доставки" />
+          </div>
+          <ul className="lines">
+            {cart.items.map(({ id, quantity }) => {
+              const product = findProduct(id)
+              if (!product) return null
+              return (
+                <li key={id} className="line">
+                  <OrnamentArt product={product} decorative />
+                  <div className="line-name">
+                    <Link href={`/product/${id}`}>{product.name}</Link>
+                    <span className="muted">{formatPrice(product.price)} за штуку</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="remove"
+                    aria-label={`Удалить: ${product.name}`}
+                    onClick={() => cart.setQuantity(id, 0)}
+                  >
+                    <CloseIcon />
                   </button>
-                  <span aria-live="polite">{quantity}</span>
-                  <button type="button" aria-label={`Увеличить: ${product.name}`} onClick={() => cart.setQuantity(id, quantity + 1)}>
-                    +
-                  </button>
-                </div>
-                <span className="price">{formatPrice(product.price * quantity)}</span>
-                <button type="button" className="remove" aria-label={`Удалить: ${product.name}`} onClick={() => cart.setQuantity(id, 0)}>
-                  ×
-                </button>
-              </li>
-            )
-          })}
-        </ul>
+                  <Stepper
+                    name={product.name}
+                    quantity={quantity}
+                    onChange={(next) => cart.setQuantity(id, next)}
+                  />
+                  <span className="price">{formatPrice(product.price * quantity)}</span>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
 
         <form className="order" onSubmit={submit} noValidate>
-          <h2>Оформление заказа</h2>
+          <h2>Оформление</h2>
           <p className="notice">Демо-версия: заказ не передаётся продавцу и не оплачивается.</p>
           {fields.map(({ name, label, autoComplete, type }) => (
             <label key={name}>
               {label}
               <input
                 type={type ?? 'text'}
+                inputMode={type}
                 autoComplete={autoComplete}
                 value={customer[name]}
                 aria-invalid={Boolean(errors[name])}
