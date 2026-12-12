@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react'
+import Box from '@mui/material/Box'
+import Container from '@mui/material/Container'
+import Typography from '@mui/material/Typography'
+import CheckCircleIcon from '@mui/icons-material/CheckCircleOutlined'
+import SearchOffIcon from '@mui/icons-material/SearchOff'
 import { findProduct } from '../shared/catalog.ts'
 import type { OrderResponse } from '../shared/order.ts'
 import { useCart } from './cart.ts'
+import { EmptyState } from './components/EmptyState.tsx'
 import { Header } from './components/Header.tsx'
-import { CheckIcon } from './components/Icons.tsx'
-import { Link } from './components/Link.tsx'
 import { formatPrice } from './format.ts'
 import { CartPage } from './pages/CartPage.tsx'
 import { CatalogPage, type Filters } from './pages/CatalogPage.tsx'
@@ -39,37 +43,45 @@ function App() {
     if (path === '/cart') return <CartPage cart={cart} onOrdered={handleOrdered} />
     if (path === '/success' && order) {
       return (
-        <div className="empty">
-          <span className="success-mark">
-            <CheckIcon />
-          </span>
-          <h1>Заказ {order.orderNumber} принят</h1>
-          <p>Сумма заказа: {formatPrice(order.total)}.</p>
-          <p className="muted">Это демо-версия: заказ никуда не отправлен, оплата не нужна.</p>
-          <Link href="/" className="button">
-            Вернуться в каталог
-          </Link>
-        </div>
+        <EmptyState
+          icon={<CheckCircleIcon color="secondary" sx={{ fontSize: 80 }} />}
+          title={`Заказ ${order.orderNumber} принят`}
+          action="Вернуться в каталог"
+        >
+          <Typography>Сумма заказа: {formatPrice(order.total)}.</Typography>
+          <Typography sx={{ color: 'text.secondary' }}>
+            Это демо-версия: заказ никуда не отправлен, оплата не нужна.
+          </Typography>
+        </EmptyState>
       )
     }
     return (
-      <div className="empty">
-        <h1>Страница не найдена</h1>
-        <Link href="/" className="button">
-          В каталог
-        </Link>
-      </div>
+      <EmptyState
+        icon={<SearchOffIcon sx={{ fontSize: 64, color: 'text.disabled' }} />}
+        title="Страница не найдена"
+        action="В каталог"
+      />
     )
   }
 
   return (
-    <div className={product ? 'shell shell-product' : 'shell'}>
+    <Box sx={{ minHeight: '100svh', display: 'flex', flexDirection: 'column' }}>
       <Header shopName={SHOP_NAME} count={cart.count} />
-      <main className="wrap">{page()}</main>
-      <footer className="footer">
-        <div className="wrap">{SHOP_NAME} · демонстрационный магазин новогодних игрушек</div>
-      </footer>
-    </div>
+      <Container component="main" maxWidth="lg" sx={{ flex: 1, py: { xs: 2, md: 3 } }}>
+        {page()}
+      </Container>
+      {/* На странице товара внизу телефона закреплена панель покупки: оставляем под неё место. */}
+      <Box
+        component="footer"
+        sx={{ borderTop: 1, borderColor: 'divider', py: 3, pb: product ? { xs: 12, md: 3 } : 3 }}
+      >
+        <Container maxWidth="lg">
+          <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+            {SHOP_NAME} · демонстрационный магазин новогодних игрушек
+          </Typography>
+        </Container>
+      </Box>
+    </Box>
   )
 }
 

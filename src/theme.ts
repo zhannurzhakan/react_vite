@@ -1,49 +1,53 @@
-import { useEffect, useState } from 'react'
+import { createTheme } from '@mui/material/styles'
+import { Link } from './components/Link.tsx'
 
-export type Theme = 'light' | 'dark'
+// Ключ и цвета повторяются в скрипте index.html, который ставит тему до отрисовки.
+export const MODE_STORAGE_KEY = 'theme'
+export const BROWSER_COLORS = { light: '#c62828', dark: '#1e1e1e' }
 
-// Тот же ключ и те же цвета использует скрипт в index.html.
-const STORAGE_KEY = 'theme'
-const BROWSER_COLORS: Record<Theme, string> = { light: '#f6f5f2', dark: '#0d0f14' }
-
-function savedTheme(): Theme | null {
-  try {
-    const value = localStorage.getItem(STORAGE_KEY)
-    return value === 'light' || value === 'dark' ? value : null
-  } catch {
-    return null
-  }
-}
-
-export function useTheme() {
-  const [theme, setTheme] = useState<Theme>(() =>
-    document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
-  )
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', BROWSER_COLORS[theme])
-  }, [theme])
-
-  // Пока покупатель не выбрал тему сам, следуем за настройкой устройства.
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-color-scheme: dark)')
-    const follow = () => {
-      if (!savedTheme()) setTheme(media.matches ? 'dark' : 'light')
-    }
-    media.addEventListener('change', follow)
-    return () => media.removeEventListener('change', follow)
-  }, [])
-
-  function toggle() {
-    const next: Theme = theme === 'dark' ? 'light' : 'dark'
-    try {
-      localStorage.setItem(STORAGE_KEY, next)
-    } catch {
-      // Без хранилища выбор действует до перезагрузки.
-    }
-    setTheme(next)
-  }
-
-  return { theme, toggle }
-}
+export const theme = createTheme({
+  cssVariables: { colorSchemeSelector: 'data-theme' },
+  colorSchemes: {
+    light: {
+      palette: {
+        primary: { main: '#c62828' },
+        secondary: { main: '#2e7d32' },
+        background: { default: '#f5f5f5', paper: '#ffffff' },
+      },
+    },
+    dark: {
+      palette: {
+        primary: { main: '#ef5350' },
+        secondary: { main: '#81c784' },
+        background: { default: '#121212', paper: '#1e1e1e' },
+      },
+    },
+  },
+  shape: { borderRadius: 8 },
+  typography: {
+    fontFamily: "'Roboto Variable', Roboto, Helvetica, Arial, sans-serif",
+    h3: { fontWeight: 700 },
+    h4: { fontWeight: 700 },
+    h5: { fontWeight: 700 },
+    h6: { fontWeight: 600 },
+  },
+  components: {
+    // Кнопки и карточки со ссылками переходят между страницами без перезагрузки.
+    MuiButtonBase: { defaultProps: { LinkComponent: Link } },
+    MuiCssBaseline: {
+      styleOverrides: {
+        ':root': { '--tint-strong': '28%', '--tint-soft': '9%' },
+        '[data-theme="dark"]': { '--tint-strong': '36%', '--tint-soft': '11%' },
+        html: { scrollBehavior: 'smooth' },
+        '.ornament': {
+          display: 'block',
+          width: '100%',
+          aspectRatio: '1',
+          background:
+            'radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--tint) var(--tint-strong), var(--mui-palette-background-paper)), color-mix(in srgb, var(--tint) var(--tint-soft), var(--mui-palette-background-paper)))',
+        },
+        '@media (prefers-reduced-motion: reduce)': { html: { scrollBehavior: 'auto' } },
+      },
+    },
+  },
+})

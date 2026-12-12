@@ -1,4 +1,19 @@
 import { useState, type SubmitEvent } from 'react'
+import Alert from '@mui/material/Alert'
+import Button from '@mui/material/Button'
+import Card from '@mui/material/Card'
+import CardContent from '@mui/material/CardContent'
+import Divider from '@mui/material/Divider'
+import Grid from '@mui/material/Grid'
+import IconButton from '@mui/material/IconButton'
+import LinearProgress from '@mui/material/LinearProgress'
+import MuiLink from '@mui/material/Link'
+import Box from '@mui/material/Box'
+import Stack from '@mui/material/Stack'
+import TextField from '@mui/material/TextField'
+import Typography from '@mui/material/Typography'
+import DeleteIcon from '@mui/icons-material/DeleteOutlined'
+import CartIcon from '@mui/icons-material/ShoppingCartOutlined'
 import { findProduct } from '../../shared/catalog.ts'
 import {
   calculateTotals,
@@ -10,7 +25,7 @@ import {
   type OrderResponse,
 } from '../../shared/order.ts'
 import type { Cart } from '../cart.ts'
-import { CloseIcon } from '../components/Icons.tsx'
+import { EmptyState } from '../components/EmptyState.tsx'
 import { Link } from '../components/Link.tsx'
 import { OrnamentArt } from '../components/OrnamentArt.tsx'
 import { Stepper } from '../components/Stepper.tsx'
@@ -69,109 +84,123 @@ export function CartPage({ cart, onOrdered }: Props) {
 
   if (!cart.items.length) {
     return (
-      <div className="empty">
-        <h1>Корзина пока пуста</h1>
-        <p>Самое время выбрать что-нибудь для ёлки.</p>
-        <Link href="/" className="button">
-          К игрушкам
-        </Link>
-      </div>
+      <EmptyState icon={<CartIcon sx={{ fontSize: 64, color: 'text.disabled' }} />} title="Корзина пока пуста" action="К игрушкам">
+        <Typography sx={{ color: 'text.secondary' }}>Самое время выбрать что-нибудь для ёлки.</Typography>
+      </EmptyState>
     )
   }
 
   return (
-    <>
-      <h1>Корзина</h1>
-      <div className="checkout">
-        <div className="cart-items">
-          <div className="delivery">
-            <p>
-              {delivery ? (
-                <>
-                  До бесплатной доставки <b>{formatPrice(FREE_DELIVERY_FROM - subtotal)}</b>
-                </>
-              ) : (
-                <b>Доставка бесплатная</b>
-              )}
-            </p>
-            <progress max={FREE_DELIVERY_FROM} value={subtotal} aria-label="До бесплатной доставки" />
-          </div>
-          <ul className="lines">
+    <Stack spacing={2}>
+      <Typography component="h1" variant="h4">
+        Корзина
+      </Typography>
+      <Grid container spacing={{ xs: 2, md: 3 }} sx={{ alignItems: 'flex-start' }}>
+        <Grid size={{ xs: 12, md: 7 }}>
+          <Stack spacing={1.5}>
+            <Card>
+              <CardContent>
+                <Typography variant="body2" sx={{ mb: 1 }}>
+                  {delivery ? `До бесплатной доставки ${formatPrice(FREE_DELIVERY_FROM - subtotal)}` : 'Доставка бесплатная'}
+                </Typography>
+                <LinearProgress
+                  variant="determinate"
+                  color={delivery ? 'primary' : 'secondary'}
+                  value={Math.min((subtotal / FREE_DELIVERY_FROM) * 100, 100)}
+                  aria-label="До бесплатной доставки"
+                />
+              </CardContent>
+            </Card>
+
             {cart.items.map(({ id, quantity }) => {
               const product = findProduct(id)
               if (!product) return null
               return (
-                <li key={id} className="line">
-                  <OrnamentArt product={product} decorative />
-                  <div className="line-name">
-                    <Link href={`/product/${id}`}>{product.name}</Link>
-                    <span className="muted">{formatPrice(product.price)} за штуку</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="remove"
-                    aria-label={`Удалить: ${product.name}`}
-                    onClick={() => cart.setQuantity(id, 0)}
-                  >
-                    <CloseIcon />
-                  </button>
-                  <Stepper
-                    name={product.name}
-                    quantity={quantity}
-                    onChange={(next) => cart.setQuantity(id, next)}
-                  />
-                  <span className="price">{formatPrice(product.price * quantity)}</span>
-                </li>
+                <Card key={id} sx={{ p: 1.5 }}>
+                  <Stack direction="row" spacing={1.5} sx={{ alignItems: 'flex-start' }}>
+                    <Box sx={{ width: 80, flexShrink: 0, borderRadius: 1, overflow: 'hidden' }}>
+                      <OrnamentArt product={product} decorative />
+                    </Box>
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <MuiLink component={Link} href={`/product/${id}`} color="inherit" underline="hover" sx={{ fontWeight: 600 }}>
+                        {product.name}
+                      </MuiLink>
+                      <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                        {formatPrice(product.price)} за штуку
+                      </Typography>
+                    </Box>
+                    <IconButton aria-label={`Удалить: ${product.name}`} onClick={() => cart.setQuantity(id, 0)}>
+                      <DeleteIcon />
+                    </IconButton>
+                  </Stack>
+                  <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mt: 1.5 }}>
+                    <Stepper name={product.name} quantity={quantity} onChange={(next) => cart.setQuantity(id, next)} />
+                    <Typography sx={{ fontWeight: 700 }}>{formatPrice(product.price * quantity)}</Typography>
+                  </Stack>
+                </Card>
               )
             })}
-          </ul>
-        </div>
+          </Stack>
+        </Grid>
 
-        <form className="order" onSubmit={submit} noValidate>
-          <h2>Оформление</h2>
-          <p className="notice">Демо-версия: заказ не передаётся продавцу и не оплачивается.</p>
-          {fields.map(({ name, label, autoComplete, type }) => (
-            <label key={name}>
-              {label}
-              <input
-                type={type ?? 'text'}
-                inputMode={type}
-                autoComplete={autoComplete}
-                value={customer[name]}
-                aria-invalid={Boolean(errors[name])}
-                onChange={(event) => setCustomer({ ...customer, [name]: event.target.value })}
-              />
-              {errors[name] && <span className="error">{errors[name]}</span>}
-            </label>
-          ))}
-          <label>
-            Комментарий к заказу
-            <textarea
-              rows={2}
-              value={customer.comment}
-              onChange={(event) => setCustomer({ ...customer, comment: event.target.value })}
-            />
-          </label>
+        <Grid size={{ xs: 12, md: 5 }}>
+          <Card component="form" onSubmit={submit} noValidate>
+            <CardContent>
+              <Stack spacing={2}>
+                <Typography component="h2" variant="h6">
+                  Оформление
+                </Typography>
+                <Alert severity="info">Демо-версия: заказ не передаётся продавцу и не оплачивается.</Alert>
+                {fields.map(({ name, label, autoComplete, type }) => (
+                  <TextField
+                    key={name}
+                    label={label}
+                    type={type ?? 'text'}
+                    autoComplete={autoComplete}
+                    value={customer[name]}
+                    error={Boolean(errors[name])}
+                    helperText={errors[name]}
+                    onChange={(event) => setCustomer({ ...customer, [name]: event.target.value })}
+                  />
+                ))}
+                <TextField
+                  label="Комментарий к заказу"
+                  multiline
+                  minRows={2}
+                  value={customer.comment}
+                  onChange={(event) => setCustomer({ ...customer, comment: event.target.value })}
+                />
 
-          <dl className="totals">
-            <dt>Товары</dt>
-            <dd>{formatPrice(subtotal)}</dd>
-            <dt>Доставка</dt>
-            <dd>{delivery ? formatPrice(delivery) : 'Бесплатно'}</dd>
-            <dt className="total">Итого</dt>
-            <dd className="total">{formatPrice(total)}</dd>
-          </dl>
+                <Divider />
+                <Box>
+                  {[
+                    ['Товары', formatPrice(subtotal)],
+                    ['Доставка', delivery ? formatPrice(delivery) : 'Бесплатно'],
+                  ].map(([label, value]) => (
+                    <Stack key={label} direction="row" sx={{ justifyContent: 'space-between' }}>
+                      <Typography sx={{ color: 'text.secondary' }}>{label}</Typography>
+                      <Typography>{value}</Typography>
+                    </Stack>
+                  ))}
+                  <Stack direction="row" sx={{ justifyContent: 'space-between', mt: 1 }}>
+                    <Typography variant="h6" component="p">
+                      Итого
+                    </Typography>
+                    <Typography variant="h6" component="p">
+                      {formatPrice(total)}
+                    </Typography>
+                  </Stack>
+                </Box>
 
-          {failure && (
-            <p className="error" role="alert">
-              {failure}
-            </p>
-          )}
-          <button type="submit" className="button" disabled={sending}>
-            {sending ? 'Отправляем…' : 'Оформить заказ'}
-          </button>
-        </form>
-      </div>
-    </>
+                {failure && <Alert severity="error">{failure}</Alert>}
+                <Button type="submit" variant="contained" size="large" loading={sending} loadingPosition="start">
+                  Оформить заказ
+                </Button>
+              </Stack>
+            </CardContent>
+          </Card>
+        </Grid>
+      </Grid>
+    </Stack>
   )
 }
