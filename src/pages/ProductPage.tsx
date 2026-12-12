@@ -1,19 +1,10 @@
-import Box from '@mui/material/Box'
-import Button from '@mui/material/Button'
-import Card from '@mui/material/Card'
-import Grid from '@mui/material/Grid'
-import Paper from '@mui/material/Paper'
-import Stack from '@mui/material/Stack'
-import Table from '@mui/material/Table'
-import TableBody from '@mui/material/TableBody'
-import TableCell from '@mui/material/TableCell'
-import TableRow from '@mui/material/TableRow'
-import Typography from '@mui/material/Typography'
-import ArrowBackIcon from '@mui/icons-material/ArrowBack'
-import AddCartIcon from '@mui/icons-material/AddShoppingCart'
-import CartIcon from '@mui/icons-material/ShoppingCartOutlined'
+import { ArrowLeft, ShoppingBag } from 'lucide-react'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Table, TableBody, TableCell, TableHead, TableRow } from '@/components/ui/table'
 import type { Product } from '../../shared/catalog.ts'
 import type { Cart } from '../cart.ts'
+import { Link } from '../components/Link.tsx'
 import { OrnamentArt } from '../components/OrnamentArt.tsx'
 import { Stepper } from '../components/Stepper.tsx'
 import { formatPrice } from '../format.ts'
@@ -22,94 +13,57 @@ export function ProductPage({ product, cart }: { product: Product; cart: Cart })
   const quantity = cart.items.find((item) => item.id === product.id)?.quantity ?? 0
 
   return (
-    <Stack spacing={2} sx={{ alignItems: 'flex-start' }}>
-      <Button href="/" color="inherit" startIcon={<ArrowBackIcon />}>
-        Каталог
-      </Button>
-      <Grid container spacing={{ xs: 2, md: 5 }} component="article" sx={{ width: '100%' }}>
-        <Grid size={{ xs: 12, md: 6 }}>
-          <Card>
-            <OrnamentArt product={product} />
-          </Card>
-        </Grid>
-        <Grid size={{ xs: 12, md: 6 }}>
-          <Stack spacing={2}>
-            <Box>
-              <Typography variant="overline" sx={{ color: 'text.secondary' }}>
-                {product.category}
-              </Typography>
-              <Typography component="h1" variant="h4">
-                {product.name}
-              </Typography>
-            </Box>
-            <Typography sx={{ color: 'text.secondary' }}>{product.description}</Typography>
-            <Table size="small">
-              <TableBody>
-                {[
-                  ['Материал', product.material],
-                  ['Размер', product.size],
-                ].map(([label, value]) => (
-                  <TableRow key={label}>
-                    <TableCell component="th" scope="row" sx={{ color: 'text.secondary', pl: 0 }}>
-                      {label}
-                    </TableCell>
-                    <TableCell align="right" sx={{ pr: 0 }}>
-                      {value}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+    <div className="flex flex-col items-start gap-4">
+      <Link href="/" className={buttonVariants({ variant: 'ghost', className: 'h-11 px-3' })}>
+        <ArrowLeft /> Каталог
+      </Link>
+      <article className="grid w-full grid-cols-1 gap-5 md:grid-cols-2 md:gap-10">
+        <Card className="py-0">
+          <OrnamentArt product={product} />
+        </Card>
+        <div className="flex flex-col gap-4">
+          <div>
+            <p className="text-sm text-muted-foreground">{product.category}</p>
+            <h1 className="text-3xl font-bold tracking-tight text-balance">{product.name}</h1>
+          </div>
+          <p className="text-base text-muted-foreground">{product.description}</p>
+          <Table>
+            <TableBody>
+              {[
+                ['Материал', product.material],
+                ['Размер', product.size],
+              ].map(([label, value]) => (
+                <TableRow key={label}>
+                  <TableHead scope="row" className="pl-0 text-muted-foreground">
+                    {label}
+                  </TableHead>
+                  <TableCell className="pr-0 text-right">{value}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
 
-            {/* На телефоне панель покупки закреплена внизу экрана. */}
-            <Paper
-              square
-              elevation={0}
-              sx={(theme) => ({
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 2,
-                position: 'fixed',
-                inset: 'auto 0 0',
-                zIndex: theme.zIndex.appBar,
-                p: 1.5,
-                pb: 'calc(12px + env(safe-area-inset-bottom))',
-                borderTop: `1px solid ${theme.vars!.palette.divider}`,
-                [theme.breakpoints.up('md')]: {
-                  position: 'static',
-                  justifyContent: 'flex-start',
-                  gap: 3,
-                  p: 0,
-                  border: 0,
-                  background: 'none',
-                  boxShadow: 'none',
-                },
-              })}
-            >
-              <Typography variant="h5" component="p" sx={{ whiteSpace: 'nowrap' }}>
-                {formatPrice(product.price)}
-              </Typography>
-              {quantity ? (
-                <Stack direction="row" spacing={1}>
-                  <Stepper name={product.name} quantity={quantity} onChange={(next) => cart.setQuantity(product.id, next)} />
-                  {/* На узком экране только значок, чтобы панель помещалась в одну строку. */}
-                  <Button href="/cart" variant="contained" aria-label="Перейти в корзину" sx={{ minWidth: 48, whiteSpace: 'nowrap' }}>
-                    <CartIcon />
-                    <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' }, ml: 1 }}>
-                      В корзину
-                    </Box>
-                  </Button>
-                </Stack>
-              ) : (
-                <Button variant="contained" size="large" startIcon={<AddCartIcon />} onClick={() => cart.add(product.id)}>
-                  В корзину
-                </Button>
-              )}
-            </Paper>
-          </Stack>
-        </Grid>
-      </Grid>
-    </Stack>
+          {/* На телефоне панель покупки закреплена внизу экрана. */}
+          <div className="fixed inset-x-0 bottom-0 z-20 flex items-center justify-between gap-3 border-t bg-background px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:static md:justify-start md:gap-6 md:border-0 md:p-0">
+            <span className="text-2xl font-bold whitespace-nowrap tabular-nums">{formatPrice(product.price)}</span>
+            {quantity ? (
+              <div className="flex gap-2">
+                <Stepper name={product.name} quantity={quantity} onChange={(next) => cart.setQuantity(product.id, next)} />
+                {/* На узком экране только значок, чтобы панель помещалась в одну строку. */}
+                <Link href="/cart" aria-label="Перейти в корзину" className={buttonVariants({ className: 'h-11 min-w-11' })}>
+                  <ShoppingBag />
+                  <span className="hidden sm:inline">В корзину</span>
+                </Link>
+              </div>
+            ) : (
+              <Button className="h-11 px-5" onClick={() => cart.add(product.id)}>
+                <ShoppingBag />
+                В корзину
+              </Button>
+            )}
+          </div>
+        </div>
+      </article>
+    </div>
   )
 }

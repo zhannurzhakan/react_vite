@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
-import Button from '@mui/material/Button'
-import Stack from '@mui/material/Stack'
-import Typography from '@mui/material/Typography'
+import { buttonVariants } from '@/components/ui/button'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { Link } from './Link.tsx'
 
 interface Props {
   icon: ReactNode
@@ -12,15 +12,19 @@ interface Props {
 
 export function EmptyState({ icon, title, action, children }: Props) {
   return (
-    <Stack spacing={2} sx={{ alignItems: 'center', textAlign: 'center', py: 8 }}>
-      {icon}
-      <Typography variant="h5" component="h1">
-        {title}
-      </Typography>
-      {children}
-      <Button href="/" variant="contained" size="large">
-        {action}
-      </Button>
-    </Stack>
+    <Empty className="py-16">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">{icon}</EmptyMedia>
+        <EmptyTitle>
+          <h1 className="text-xl">{title}</h1>
+        </EmptyTitle>
+        {children && <EmptyDescription>{children}</EmptyDescription>}
+      </EmptyHeader>
+      <EmptyContent>
+        <Link href="/" className={buttonVariants({ className: 'h-11 px-6' })}>
+          {action}
+        </Link>
+      </EmptyContent>
+    </Empty>
   )
 }

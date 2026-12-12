@@ -1,9 +1,5 @@
 import { useEffect, useState } from 'react'
-import Box from '@mui/material/Box'
-import Container from '@mui/material/Container'
-import Typography from '@mui/material/Typography'
-import CheckCircleIcon from '@mui/icons-material/CheckCircleOutlined'
-import SearchOffIcon from '@mui/icons-material/SearchOff'
+import { CircleCheck, SearchX } from 'lucide-react'
 import { findProduct } from '../shared/catalog.ts'
 import type { OrderResponse } from '../shared/order.ts'
 import { useCart } from './cart.ts'
@@ -43,45 +39,27 @@ function App() {
     if (path === '/cart') return <CartPage cart={cart} onOrdered={handleOrdered} />
     if (path === '/success' && order) {
       return (
-        <EmptyState
-          icon={<CheckCircleIcon color="secondary" sx={{ fontSize: 80 }} />}
-          title={`Заказ ${order.orderNumber} принят`}
-          action="Вернуться в каталог"
-        >
-          <Typography>Сумма заказа: {formatPrice(order.total)}.</Typography>
-          <Typography sx={{ color: 'text.secondary' }}>
-            Это демо-версия: заказ никуда не отправлен, оплата не нужна.
-          </Typography>
+        <EmptyState icon={<CircleCheck />} title={`Заказ ${order.orderNumber} принят`} action="Вернуться в каталог">
+          Сумма заказа: {formatPrice(order.total)}.
+          <br />
+          Это демо-версия: заказ никуда не отправлен, оплата не нужна.
         </EmptyState>
       )
     }
-    return (
-      <EmptyState
-        icon={<SearchOffIcon sx={{ fontSize: 64, color: 'text.disabled' }} />}
-        title="Страница не найдена"
-        action="В каталог"
-      />
-    )
+    return <EmptyState icon={<SearchX />} title="Страница не найдена" action="В каталог" />
   }
 
   return (
-    <Box sx={{ minHeight: '100svh', display: 'flex', flexDirection: 'column' }}>
+    <div className="flex min-h-svh flex-col">
       <Header shopName={SHOP_NAME} count={cart.count} />
-      <Container component="main" maxWidth="lg" sx={{ flex: 1, py: { xs: 2, md: 3 } }}>
-        {page()}
-      </Container>
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-4 md:py-6">{page()}</main>
       {/* На странице товара внизу телефона закреплена панель покупки: оставляем под неё место. */}
-      <Box
-        component="footer"
-        sx={{ borderTop: 1, borderColor: 'divider', py: 3, pb: product ? { xs: 12, md: 3 } : 3 }}
-      >
-        <Container maxWidth="lg">
-          <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-            {SHOP_NAME} · демонстрационный магазин новогодних игрушек
-          </Typography>
-        </Container>
-      </Box>
-    </Box>
+      <footer className={product ? 'border-t pt-6 pb-24 md:pb-6' : 'border-t py-6'}>
+        <p className="mx-auto max-w-6xl px-4 text-sm text-muted-foreground">
+          {SHOP_NAME} · демонстрационный магазин новогодних игрушек
+        </p>
+      </footer>
+    </div>
   )
 }
 

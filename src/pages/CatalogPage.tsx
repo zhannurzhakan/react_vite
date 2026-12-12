@@ -1,14 +1,9 @@
-import Box from '@mui/material/Box'
-import Button from '@mui/material/Button'
-import Chip from '@mui/material/Chip'
-import Grid from '@mui/material/Grid'
-import InputAdornment from '@mui/material/InputAdornment'
-import MenuItem from '@mui/material/MenuItem'
-import Paper from '@mui/material/Paper'
-import Stack from '@mui/material/Stack'
-import TextField from '@mui/material/TextField'
-import Typography from '@mui/material/Typography'
-import SearchIcon from '@mui/icons-material/Search'
+import { Search } from 'lucide-react'
+import { buttonVariants } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { categories, findProduct, products, type Category } from '../../shared/catalog.ts'
 import { FREE_DELIVERY_FROM } from '../../shared/order.ts'
 import type { Cart } from '../cart.ts'
@@ -46,108 +41,98 @@ export function CatalogPage({ cart, filters, onFiltersChange }: Props) {
     })
 
   return (
-    <Stack spacing={3}>
-      <Paper
-        component="section"
-        sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row-reverse' }, alignItems: 'center', gap: 2, p: { xs: 2.5, md: 5 } }}
-      >
-        <Box aria-hidden="true" sx={{ display: 'flex', justifyContent: 'center', width: { xs: '100%', md: '50%' }, '& .ornament': { width: '32%', maxWidth: 180, background: 'none' } }}>
+    <div className="flex flex-col gap-8">
+      <Card className="flex-col items-center gap-4 p-6 md:flex-row-reverse md:p-12">
+        <div aria-hidden="true" className="flex w-full justify-center md:w-1/2 *:w-1/3 *:max-w-44">
           {heroProducts.map((product) => (
-            <OrnamentArt key={product.id} product={product} decorative />
+            <div key={product.id} className="*:bg-none!">
+              <OrnamentArt product={product} decorative />
+            </div>
           ))}
-        </Box>
-        <Stack spacing={2} sx={{ flex: 1, alignItems: 'flex-start' }}>
-          <Typography component="h1" variant="h3" sx={{ fontSize: { xs: '2rem', md: '3rem' } }}>
+        </div>
+        <div className="flex flex-1 flex-col items-start gap-4">
+          <h1 className="text-3xl font-bold tracking-tight text-balance md:text-5xl">
             Ёлка, на которую хочется смотреть
-          </Typography>
-          <Typography sx={{ color: 'text.secondary' }}>
+          </h1>
+          <p className="text-base text-muted-foreground">
             Шары, фигурки и гирлянды. Бесплатная доставка от {formatPrice(FREE_DELIVERY_FROM)}.
-          </Typography>
-          <Button href="#catalog" variant="contained" size="large">
+          </p>
+          <a href="#catalog" className={buttonVariants({ className: 'h-11 px-6' })}>
             Выбрать игрушки
-          </Button>
-        </Stack>
-      </Paper>
+          </a>
+        </div>
+      </Card>
 
-      <Stack component="section" id="catalog" spacing={2} sx={{ scrollMarginTop: 72 }}>
-        <Typography component="h2" variant="h5">
-          Каталог ({visible.length})
-        </Typography>
+      <section id="catalog" className="flex scroll-mt-20 flex-col gap-4" aria-labelledby="catalog-title">
+        <h2 id="catalog-title" className="text-2xl font-bold tracking-tight">
+          Каталог <span className="text-base font-normal text-muted-foreground">{visible.length}</span>
+        </h2>
 
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-          <TextField
-            type="search"
-            label="Поиск по названию"
-            value={query}
-            onChange={(event) => onFiltersChange({ ...filters, query: event.target.value })}
-            fullWidth
-            slotProps={{
-              input: {
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon />
-                  </InputAdornment>
-                ),
-              },
-            }}
-          />
-          <TextField
-            select
-            label="Сортировка"
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <InputGroup className="h-11 sm:flex-1">
+            <InputGroupInput
+              type="search"
+              placeholder="Найти игрушку"
+              aria-label="Поиск по названию"
+              value={query}
+              onChange={(event) => onFiltersChange({ ...filters, query: event.target.value })}
+            />
+            <InputGroupAddon>
+              <Search />
+            </InputGroupAddon>
+          </InputGroup>
+          <NativeSelect
+            aria-label="Сортировка"
+            className="w-full sm:w-56 *:[select]:h-11"
             value={sort}
             onChange={(event) => onFiltersChange({ ...filters, sort: event.target.value as Sort })}
-            sx={{ minWidth: { sm: 220 } }}
           >
-            <MenuItem value="popular">Сначала популярные</MenuItem>
-            <MenuItem value="cheap">Сначала дешевле</MenuItem>
-            <MenuItem value="expensive">Сначала дороже</MenuItem>
-          </TextField>
-        </Stack>
+            <NativeSelectOption value="popular">Сначала популярные</NativeSelectOption>
+            <NativeSelectOption value="cheap">Сначала дешевле</NativeSelectOption>
+            <NativeSelectOption value="expensive">Сначала дороже</NativeSelectOption>
+          </NativeSelect>
+        </div>
 
-        <Box
-          role="group"
+        <ToggleGroup
+          variant="outline"
           aria-label="Категория"
-          sx={{
-            display: 'flex',
-            gap: 1,
-            overflowX: 'auto',
-            py: 0.5,
-            flexWrap: { md: 'wrap' },
-            scrollbarWidth: 'none',
-            '&::-webkit-scrollbar': { display: 'none' },
+          className="w-full overflow-x-auto py-1 [scrollbar-width:none] md:flex-wrap [&::-webkit-scrollbar]:hidden"
+          value={[category]}
+          onValueChange={(value) => {
+            // Повторное нажатие на выбранную категорию не снимает выбор.
+            const next = value[0] as Filters['category'] | undefined
+            if (next) onFiltersChange({ ...filters, category: next })
           }}
         >
           {(['Все', ...categories] as const).map((name) => (
-            <Chip
+            <ToggleGroupItem
               key={name}
-              label={name}
-              color={category === name ? 'primary' : 'default'}
-              variant={category === name ? 'filled' : 'outlined'}
-              aria-pressed={category === name}
-              onClick={() => onFiltersChange({ ...filters, category: name })}
-              sx={{ flexShrink: 0, height: 40, borderRadius: 5 }}
-            />
+              value={name}
+              className="h-10 rounded-full px-4 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+            >
+              {name}
+            </ToggleGroupItem>
           ))}
-        </Box>
+        </ToggleGroup>
 
         {visible.length ? (
-          <Grid container spacing={{ xs: 1.5, sm: 2 }} component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
             {visible.map((product) => (
-              <Grid key={product.id} size={{ xs: 6, sm: 4, md: 3 }} component="li">
+              <li key={product.id} className="min-w-0">
                 <ProductCard
                   product={product}
                   quantity={cart.items.find((item) => item.id === product.id)?.quantity ?? 0}
                   onAdd={cart.add}
                 />
-              </Grid>
+              </li>
             ))}
-          </Grid>
+          </ul>
         ) : (
-          <Typography sx={{ color: 'text.secondary', textAlign: 'center', py: 6 }}>
+          <p className="py-12 text-center text-muted-foreground">
             Ничего не нашлось. Попробуйте другое название или категорию.
-          </Typography>
+          </p>
         )}
-      </Stack>
-    </Stack>
+      </section>
+    </div>
   )
 }

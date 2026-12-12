@@ -1,5 +1,7 @@
 import { release } from 'node:os'
+import path from 'node:path'
 import { cloudflare } from '@cloudflare/vite-plugin'
+import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 
@@ -51,8 +53,10 @@ export default defineConfig(({ command, isPreview }) => {
   }
 
   return {
+    resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
     plugins: [
       react(),
+      tailwindcss(),
       // Runtime types come from @cloudflare/workers-types (see tsconfig.worker.json),
       // because generating them requires workerd.
       withoutWorkerd ? workerInNode() : cloudflare({ types: { includeRuntime: false } }),
