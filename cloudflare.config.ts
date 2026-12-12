@@ -8,7 +8,8 @@ export default defineConfig({
     entrypoint,
     assets: {
       notFoundHandling: 'single-page-application',
-      runWorkerFirst: ['/api/*'],
+      // /.well-known/* тоже идёт в Worker: он отвечает 404, а не отдаёт index.html.
+      runWorkerFirst: ['/api/*', '/.well-known/*'],
     },
   },
 })

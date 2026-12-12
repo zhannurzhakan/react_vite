@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
 import { release } from 'node:os'
 import path from 'node:path'
 import { cloudflare } from '@cloudflare/vite-plugin'
@@ -38,6 +40,27 @@ function workerInNode(): Plugin {
   }
 }
 
+// The Content-Security-Policy in public/_headers allows inline scripts only by
+// hash. Fill in the hashes from the built index.html, so editing the theme
+// script there cannot silently get it blocked.
+function inlineScriptHashes(): Plugin {
+  return {
+    name: 'inline-script-hashes',
+    applyToEnvironment: (environment) => environment.name === 'client',
+    async writeBundle({ dir }, bundle) {
+      const page = bundle['index.html']
+      if (!dir || page?.type !== 'asset') return
+
+      const hashes = [...String(page.source).matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+        ([, code]) => `'sha256-${createHash('sha256').update(code).digest('base64')}'`,
+      )
+      const file = path.join(dir, '_headers')
+      const headers = await readFile(file, 'utf8')
+      await writeFile(file, headers.replace(/(script-src 'self') __INLINE_SCRIPT_HASH__/, `$1 ${hashes.join(' ')}`))
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ command, isPreview }) => {
   // On an older macOS, dev and preview run without the Cloudflare plugin.
@@ -57,6 +80,7 @@ export default defineConfig(({ command, isPreview }) => {
     plugins: [
       react(),
       tailwindcss(),
+      inlineScriptHashes(),
       // Runtime types come from @cloudflare/workers-types (see tsconfig.worker.json),
       // because generating them requires workerd.
       withoutWorkerd ? workerInNode() : cloudflare({ types: { includeRuntime: false } }),
