@@ -204,7 +204,6 @@ export function OrnamentArt({ product, decorative }: { product: Product; decorat
       role={decorative ? undefined : 'img'}
       aria-label={decorative ? undefined : product.name}
       aria-hidden={decorative}
-      style={{ '--tint': product.art.tint } as CSSProperties}
     >
       <defs>
         <Volume id={`${id}-main`} color={product.art.main} />

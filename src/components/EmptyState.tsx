@@ -21,7 +21,7 @@ export function EmptyState({ icon, title, action, children }: Props) {
         {children && <EmptyDescription>{children}</EmptyDescription>}
       </EmptyHeader>
       <EmptyContent>
-        <Link href="/" className={buttonVariants({ className: 'h-11 px-6' })}>
+        <Link href="/" className={buttonVariants({ className: 'h-11 md:h-9' })}>
           {action}
         </Link>
       </EmptyContent>

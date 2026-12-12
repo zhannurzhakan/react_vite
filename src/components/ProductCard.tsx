@@ -17,7 +17,7 @@ export function ProductCard({ product, quantity, onAdd }: Props) {
   const href = `/product/${product.id}`
 
   return (
-    <Card className="group h-full gap-0 py-0">
+    <Card className="group h-full gap-0 overflow-hidden py-0">
       <Link href={href} className="relative block overflow-hidden" tabIndex={-1} aria-hidden="true">
         <div className="transition-transform duration-300 group-hover:scale-105">
           <OrnamentArt product={product} decorative />
@@ -38,7 +38,7 @@ export function ProductCard({ product, quantity, onAdd }: Props) {
           <Button
             variant={quantity ? 'default' : 'outline'}
             size="icon"
-            className="size-11 shrink-0"
+            className="size-11 shrink-0 md:size-9"
             aria-label={`Добавить в корзину: ${product.name}${quantity ? ` (уже ${quantity})` : ''}`}
             onClick={() => onAdd(product.id)}
           >

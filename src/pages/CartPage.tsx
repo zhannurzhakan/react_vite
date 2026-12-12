@@ -1,8 +1,8 @@
 import { useState, type SubmitEvent } from 'react'
-import { Info, ShoppingBag, Trash2 } from 'lucide-react'
+import { ShoppingBag, Trash2 } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
@@ -87,11 +87,11 @@ export function CartPage({ cart, onOrdered }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-3xl font-bold tracking-tight">Корзина</h1>
+      <h1 className="text-3xl font-semibold tracking-tight">Корзина</h1>
       <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] md:gap-6">
         <div className="flex flex-col gap-3">
-          <Card size="sm">
-            <CardContent className="flex flex-col gap-2">
+          <Card className="py-4">
+            <CardContent className="flex flex-col gap-2 px-4 text-sm">
               <p>{delivery ? `До бесплатной доставки ${formatPrice(FREE_DELIVERY_FROM - subtotal)}` : 'Доставка бесплатная'}</p>
               <Progress
                 value={Math.min((subtotal / FREE_DELIVERY_FROM) * 100, 100)}
@@ -106,8 +106,8 @@ export function CartPage({ cart, onOrdered }: Props) {
               if (!product) return null
               return (
                 <li key={id}>
-                  <Card size="sm">
-                    <CardContent className="flex flex-col gap-3">
+                  <Card className="py-4">
+                    <CardContent className="flex flex-col gap-3 px-4 text-sm">
                       <div className="flex items-start gap-3">
                         <div className="w-20 shrink-0 overflow-hidden rounded-lg">
                           <OrnamentArt product={product} decorative />
@@ -121,7 +121,7 @@ export function CartPage({ cart, onOrdered }: Props) {
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="size-11"
+                          className="size-11 md:size-9"
                           aria-label={`Удалить: ${product.name}`}
                           onClick={() => cart.setQuantity(id, 0)}
                         >
@@ -141,20 +141,21 @@ export function CartPage({ cart, onOrdered }: Props) {
         </div>
 
         <Card>
+          <CardHeader>
+            <CardTitle>
+              <h2>Оформление</h2>
+            </CardTitle>
+            <CardDescription>Демо-версия: заказ не передаётся продавцу и не оплачивается.</CardDescription>
+          </CardHeader>
           <CardContent>
             <form onSubmit={submit} noValidate>
               <FieldGroup>
-                <h2 className="text-lg font-semibold">Оформление</h2>
-                <Alert>
-                  <Info />
-                  <AlertDescription>Демо-версия: заказ не передаётся продавцу и не оплачивается.</AlertDescription>
-                </Alert>
                 {fields.map(({ name, label, autoComplete, type }) => (
                   <Field key={name} data-invalid={Boolean(errors[name])}>
                     <FieldLabel htmlFor={name}>{label}</FieldLabel>
                     <Input
                       id={name}
-                      className="h-11"
+                      className="h-11 md:h-9"
                       type={type ?? 'text'}
                       autoComplete={autoComplete}
                       value={customer[name]}
@@ -179,8 +180,8 @@ export function CartPage({ cart, onOrdered }: Props) {
                   <dd className="text-right">{formatPrice(subtotal)}</dd>
                   <dt className="text-muted-foreground">Доставка</dt>
                   <dd className="text-right">{delivery ? formatPrice(delivery) : 'Бесплатно'}</dd>
-                  <dt className="mt-2 text-lg font-bold">Итого</dt>
-                  <dd className="mt-2 text-right text-lg font-bold tabular-nums">{formatPrice(total)}</dd>
+                  <dt className="mt-2 text-lg font-semibold">Итого</dt>
+                  <dd className="mt-2 text-right text-lg font-semibold tabular-nums">{formatPrice(total)}</dd>
                 </dl>
 
                 {failure && (
@@ -188,7 +189,7 @@ export function CartPage({ cart, onOrdered }: Props) {
                     <AlertDescription>{failure}</AlertDescription>
                   </Alert>
                 )}
-                <Button type="submit" className="h-11" disabled={sending}>
+                <Button type="submit" className="h-11 md:h-9" disabled={sending}>
                   {sending && <Spinner />}
                   Оформить заказ
                 </Button>

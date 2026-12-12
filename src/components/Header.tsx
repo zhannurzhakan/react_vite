@@ -9,15 +9,15 @@ export function Header({ shopName, count }: { shopName: string; count: number })
 
   return (
     <header className="sticky top-0 z-20 border-b bg-background/80 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-6xl items-center gap-2 px-4">
+      <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4">
         <Link href="/" className="mr-auto flex items-center gap-2 text-lg font-semibold tracking-tight">
-          <TreePine className="size-5 text-primary" aria-hidden="true" />
+          <TreePine className="size-5" aria-hidden="true" />
           {shopName}
         </Link>
         <Button
           variant="ghost"
           size="icon"
-          className="size-11"
+          className="size-11 md:size-9"
           onClick={toggle}
           aria-label={theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'}
         >
@@ -25,7 +25,7 @@ export function Header({ shopName, count }: { shopName: string; count: number })
         </Button>
         <Link
           href="/cart"
-          className={buttonVariants({ variant: 'outline', size: 'icon', className: 'relative size-11' })}
+          className={buttonVariants({ variant: 'outline', size: 'icon', className: 'relative size-11 md:size-9' })}
           aria-label={`Корзина, товаров: ${count}`}
         >
           <ShoppingBag className="size-5" />
