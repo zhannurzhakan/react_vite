@@ -7,3 +7,8 @@
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+
+# Без кодировки браузер показывает русский текст кракозябрами.
+/llms.txt
+  ! Content-Type
+  Content-Type: text/plain; charset=utf-8
