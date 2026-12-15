@@ -1,0 +1,39 @@
+// Типы данных HR-аналитики; общие для генератора, Worker и сайта.
+export const GRADES = ['G1', 'G2', 'G3', 'G4', 'G5'] as const
+export type Grade = (typeof GRADES)[number]
+
+export type TermType = 'voluntary' | 'involuntary' | 'none'
+
+/** Минимальная заработная плата в Казахстане для демо, тенге. */
+export const MIN_WAGE = 85_000
+
+export interface OrgUnit {
+  id: number
+  name: string
+}
+
+// Даты хранятся строками ISO 'YYYY-MM-DD', месяцы 'YYYY-MM': строки сравниваются как даты.
+export interface Employee {
+  employee_no: string
+  unit_id: number
+  grade: Grade
+  position: string
+  hire_date: string
+  /** Дата увольнения; null, пока человек работает. */
+  term_date: string | null
+  term_type: TermType
+  salary: number
+  salary_min: number
+  salary_mid: number
+  salary_max: number
+}
+
+export interface Snapshot {
+  month: string
+  unit_id: number
+  headcount: number
+  hires: number
+  terminations: number
+  fot: number
+  budget_fot: number
+}
