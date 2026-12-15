@@ -9,6 +9,8 @@ import { ReseedDialog } from './components/ReseedDialog.tsx'
 import { UnitFilter } from './components/UnitFilter.tsx'
 import { UnitTable } from './components/UnitTable.tsx'
 import { formatDate, formatMoneyShort, formatMonth, formatMoney, formatNumber, formatPercent, formatRatio } from './format.ts'
+import { compaSeverity, turnoverSeverity } from '../shared/rules.ts'
+import { compaNote, turnoverNote } from './severity.ts'
 import { useSummary } from './useSummary.ts'
 
 // График (recharts) тяжёлый: грузим отдельным файлом, чтобы карточки появлялись быстрее.
@@ -83,6 +85,8 @@ function App() {
                 label="Добровольная текучесть"
                 value={formatPercent(metrics.voluntaryTurnover)}
                 hint={`за ${data.period.months} мес.`}
+                severity={turnoverSeverity(metrics.voluntaryTurnover)}
+                note={turnoverNote(turnoverSeverity(metrics.voluntaryTurnover))}
               />
               <MetricCard
                 label="Средний оклад"
@@ -93,6 +97,8 @@ function App() {
                 label="Compa-Ratio"
                 value={formatRatio(metrics.compaRatio)}
                 hint="1,00 — середина вилки оклада"
+                severity={compaSeverity(metrics.compaRatio)}
+                note={compaNote(compaSeverity(metrics.compaRatio))}
               />
             </>
           ) : (

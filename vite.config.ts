@@ -43,6 +43,8 @@ function workerInNode(): Plugin {
           res.writeHead(response.status, Object.fromEntries(response.headers))
           res.end(Buffer.from(await response.arrayBuffer()))
         } catch (error) {
+          // Браузер оборвал запрос (перезагрузка страницы): отвечать уже некому, это не ошибка.
+          if (req.destroyed || (error as Error).message === 'aborted') return
           next(error)
         }
       })
