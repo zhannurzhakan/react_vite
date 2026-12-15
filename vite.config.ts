@@ -16,7 +16,8 @@ const lacksWorkerd =
 // Stand-in for the Worker in `vite dev` without workerd: runs it in Node.
 // Bindings: `DB` is SQLite in memory with the migrations applied (dev/node-d1.ts), empty on every
 // dev server start (the Worker fills it on the first request); `RESET_KEY` comes from the shell:
-// `RESET_KEY=any-test-key npm run dev`.
+// `RESET_KEY=any-test-key npm run dev`. `AI` is Workers AI over REST (dev/node-ai.ts), only when
+// CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are set: the remote AI binding needs workerd.
 function workerInNode(): Plugin {
   let env: Promise<unknown> | undefined
 
@@ -25,7 +26,14 @@ function workerInNode(): Plugin {
     configureServer(server) {
       server.middlewares.use('/api', async (req, res, next) => {
         try {
-          env ??= server.ssrLoadModule('/dev/node-d1.ts').then((module) => ({ DB: module.createNodeD1(), RESET_KEY: process.env.RESET_KEY }))
+          env ??= Promise.all([server.ssrLoadModule('/dev/node-d1.ts'), server.ssrLoadModule('/dev/node-ai.ts')]).then(
+            ([d1, ai]) => ({
+              DB: d1.createNodeD1(),
+              RESET_KEY: process.env.RESET_KEY,
+              // Консультант: без CLOUDFLARE_ACCOUNT_ID и CLOUDFLARE_API_TOKEN отвечает «временно недоступен».
+              AI: ai.createRestAi({ accountId: process.env.CLOUDFLARE_ACCOUNT_ID, apiToken: process.env.CLOUDFLARE_API_TOKEN }),
+            }),
+          )
           const { default: worker } = await server.ssrLoadModule('/worker/index.ts')
           const chunks: Uint8Array[] = []
           for await (const chunk of req) chunks.push(chunk)

@@ -45,6 +45,23 @@ export interface ReseedResponse {
   snapshots: number
 }
 
+/** Одна запись журнала консультанта: какую функцию попросила модель и что вернул код. */
+export interface ConsultantCall {
+  name: string
+  /** Аргументы JSON-строкой: ровно те, что ушли обратно модели (`{}`, если от неё пришла ерунда). */
+  arguments: string
+  ok: boolean
+  /** Сколько подразделений вернул код; null, если функция не выполнялась. */
+  units: number | null
+  error: string | null
+}
+
+export interface ConsultantResponse {
+  answer: string
+  /** Пусто, если модель не вызывала функцию. */
+  calls: ConsultantCall[]
+}
+
 export interface ApiError {
   error: string
 }

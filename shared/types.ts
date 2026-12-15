@@ -37,3 +37,9 @@ export interface Snapshot {
   fot: number
   budget_fot: number
 }
+
+/** Названия подразделений. Совпадают с org_units в базе (это проверяет worker/consultant.test.ts). */
+export const UNIT_NAMES = ['Бортпроводники', 'Наземная служба', 'ТОиР', 'Коммерция', 'Бэк-офис'] as const
+
+/** Самый длинный вопрос консультанту, в символах. */
+export const CONSULTANT_MAX_QUESTION = 500

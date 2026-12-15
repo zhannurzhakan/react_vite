@@ -3,6 +3,7 @@ import { Info } from 'lucide-react'
 import type { ReseedResponse } from '../shared/api.ts'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { ConsultantDialog } from './components/ConsultantDialog.tsx'
 import { Header } from './components/Header.tsx'
 import { MetricCard, MetricCardSkeleton } from './components/MetricCard.tsx'
 import { ReseedDialog } from './components/ReseedDialog.tsx'
@@ -63,6 +64,7 @@ function App() {
           </div>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <UnitFilter units={data?.byUnit ?? []} value={unitId} onChange={setUnitId} />
+            <ConsultantDialog />
             <ReseedDialog onDone={handleReseeded} />
           </div>
         </div>
