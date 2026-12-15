@@ -3,7 +3,7 @@
 // Формат запроса и ответа: https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/
 // (tools: {type:'function', function:{...}}; ответ: choices[0].message.tool_calls[].function.arguments — JSON-строка;
 // результат функции: {role:'tool', tool_call_id, content}).
-import type { ConsultantCall, ConsultantResponse } from '../shared/api.ts'
+import type { ConsultantCall, ConsultantResponse, UnitMetrics } from '../shared/api.ts'
 import { COMPA_WARNING_RATIO, compaSeverity, TURNOVER_ALERT_PERCENT, turnoverSeverity } from '../shared/rules.ts'
 import { CONSULTANT_MAX_QUESTION, UNIT_NAMES } from '../shared/types.ts'
 // Форматирование то же, что на дашборде: запятая в дробях, «11,5 %», «196 629 ₸».
@@ -21,7 +21,8 @@ const MAX_BODY_LENGTH = 8000
 const MAX_STEPS = 4
 /** Сколько вызовов функции берём из одного ответа модели. */
 const MAX_CALLS_PER_STEP = 3
-const MAX_ANSWER_TOKENS = 700
+// Модель рассуждает перед ответом, и рассуждение входит в этот лимит: при малом лимите ответа не остаётся.
+const MAX_ANSWER_TOKENS = 4000
 
 export const UNAVAILABLE = 'Консультант временно недоступен'
 
@@ -45,7 +46,6 @@ export interface ChatRequest {
   temperature: number
   max_completion_tokens: number
   parallel_tool_calls: boolean
-  chat_template_kwargs: { enable_thinking: boolean }
 }
 
 export interface ChatModel {
@@ -80,6 +80,8 @@ const SYSTEM_PROMPT = [
   'Все цифры бери только из результата функции find_units. Сам ничего не считай, не пересчитывай, не округляй иначе и не придумывай.',
   'Значения в результате уже записаны по-русски (запятая в дробях, «11,5 %», «196 629 ₸», «0,85»). Переписывай их дословно, ничего не меняя в записи; «—» значит, что данных нет.',
   'Если функция вернула пустой список или ошибку, так и скажи: ничего не нашлось. Не подставляй другие цифры.',
+  'У каждой строки есть флаги turnover_above_demo_rule и compa_below_demo_rule: true значит, что значение нарушает демо-правило, false не нарушает, null данных нет. Проблемными местами называй только строки с true.',
+  'Итог по всей компании лежит в company_total и не зависит от фильтров. Для вопросов про компанию в целом бери его; не складывай и не усредняй подразделения сам.',
   `Пороги называй демо-правилами, а не нормами отрасли: текучесть выше ${formatPercent(TURNOVER_ALERT_PERCENT)} и compa-ratio ниже ${formatRatio(COMPA_WARNING_RATIO)} это учебные значения.`,
   'На приветствия отвечай коротко и без функции. Если вопрос не про HR-данные подразделений, скажи, что отвечаешь только на них.',
 ].join('\n')
@@ -130,6 +132,19 @@ export function checkArguments(raw: unknown): Checked {
 const round = (value: number | null, digits: number) =>
   value === null ? null : Math.round(value * 10 ** digits) / 10 ** digits
 
+/** Показатели одной строки для модели: числа готовой строкой на русском (как на дашборде) и флаги демо-правил. */
+function showMetrics(metrics: UnitMetrics) {
+  return {
+    headcount: formatNumber(metrics.headcount),
+    voluntary_turnover: formatPercent(metrics.voluntaryTurnover),
+    average_salary: formatMoney(round(metrics.averageSalary, 0)),
+    compa_ratio: formatRatio(metrics.compaRatio),
+    // true: значение нарушает демо-правило; false: не нарушает; null: данных нет.
+    turnover_above_demo_rule: metrics.voluntaryTurnover === null ? null : turnoverSeverity(metrics.voluntaryTurnover) === 'danger',
+    compa_below_demo_rule: metrics.compaRatio === null ? null : compaSeverity(metrics.compaRatio) === 'warning',
+  }
+}
+
 export async function findUnits(db: Db, { unit, min_turnover }: FindUnitsArgs) {
   await ensureSeeded(db)
   const summary = await getSummary(db, null)
@@ -143,16 +158,9 @@ export async function findUnits(db: Db, { unit, min_turnover }: FindUnitsArgs) {
   return {
     period: { from: summary.period.from, to: summary.period.to, as_of: summary.period.asOf },
     found: units.length,
-    units: units.map((row) => ({
-      name: row.name,
-      // Числа отдаются готовой строкой на русском, как на дашборде: модели остаётся переписать их дословно.
-      headcount: formatNumber(row.headcount),
-      voluntary_turnover: formatPercent(row.voluntaryTurnover),
-      average_salary: formatMoney(round(row.averageSalary, 0)),
-      compa_ratio: formatRatio(row.compaRatio),
-      turnover_above_demo_rule: row.voluntaryTurnover === null ? null : turnoverSeverity(row.voluntaryTurnover) === 'danger',
-      compa_below_demo_rule: row.compaRatio === null ? null : compaSeverity(row.compaRatio) === 'warning',
-    })),
+    units: units.map((row) => ({ name: row.name, ...showMetrics(row) })),
+    // Итог по всей компании. Не зависит от фильтров: модель не должна складывать и усреднять подразделения сама.
+    company_total: showMetrics(summary.total),
     demo_rules: {
       note: 'Учебные пороги, не нормы отрасли',
       turnover_above: formatPercent(TURNOVER_ALERT_PERCENT),
@@ -197,6 +205,26 @@ function readMessage(response: unknown): ModelMessage | null {
   return { content: typeof message.content === 'string' ? message.content : null, toolCalls }
 }
 
+// --- Проверка ответа модели. Промпту верить нельзя: в проверке нашлись и мусор («<|channel>5767…»,
+// корейские слова), и выдуманное число (14,2 % вместо 13,2 %). Такой ответ пользователю не показываем.
+const FOREIGN_SCRIPT = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Thai}]/u
+const NUMBER = /\d+(?:[.,]\d+)?/g
+
+// «196 629» (с обычным или неразрывным пробелом) → «196629»; «13.2» → «13,2»: сравниваем сами числа, не запись.
+const normalize = (text: string) => text.replace(/(?<=\d)[\s\u00a0\u202f](?=\d{3}(?!\d))/g, '').replace(/(?<=\d)\.(?=\d)/g, ',')
+
+const numbersIn = (text: string) =>
+  (normalize(text).match(NUMBER) ?? []).map((written) => ({ written, value: Number(written.replace(',', '.')) }))
+
+/** Почему ответ нельзя показывать; null, если с ним всё в порядке. */
+export function answerProblem(answer: string, sources: string[]): string | null {
+  if (/<\|/.test(answer) || FOREIGN_SCRIPT.test(answer)) return 'служебные токены или чужие письменности'
+  // Сравниваем значения, а не запись: «20 %» в ответе подходит к «20,0 %» в данных, но 13 не берётся из 13,2.
+  const known = new Set(numbersIn(sources.join('\n')).map(({ value }) => value))
+  const unknown = numbersIn(answer).find(({ value }) => !known.has(value))
+  return unknown ? `число ${unknown.written} нет ни в данных, ни в вопросе` : null
+}
+
 // --- Один вопрос: цикл «модель → функция → модель».
 export type ConsultResult =
   | { kind: 'ok'; response: ConsultantResponse }
@@ -224,7 +252,6 @@ export async function consult(ai: ChatModel, db: Db, question: string): Promise<
         temperature: 0.2,
         max_completion_tokens: MAX_ANSWER_TOKENS,
         parallel_tool_calls: false,
-        chat_template_kwargs: { enable_thinking: false },
       })
     } catch (error) {
       // В том числе исчерпанный бесплатный лимит. Подробности только в журнал, не наружу.
@@ -233,12 +260,28 @@ export async function consult(ai: ChatModel, db: Db, question: string): Promise<
     }
 
     const message = readMessage(raw)
-    if (!message) return { kind: 'bad-answer' }
+    if (!message) {
+      console.warn('Ответ модели не разобран')
+      return { kind: 'bad-answer' }
+    }
 
     const requested = message.toolCalls.slice(0, MAX_CALLS_PER_STEP)
     if (requested.length === 0 || last) {
       const answer = message.content?.trim()
-      return answer ? { kind: 'ok', response: { answer, calls } } : { kind: 'bad-answer' }
+      if (!answer) {
+        // Например, finish_reason «length»: рассуждение съело все токены и на ответ не осталось.
+        const choice = isRecord(raw) && Array.isArray(raw.choices) && isRecord(raw.choices[0]) ? raw.choices[0] : null
+        console.warn(`Пустой ответ модели, finish_reason: ${String(choice?.finish_reason)}`)
+        return { kind: 'bad-answer' }
+      }
+      // Допустимые числа: те, что вернула функция, и те, что назвал сам пользователь.
+      const problem = answerProblem(answer, [question, ...messages.flatMap((m) => (m.role === 'tool' ? [m.content] : []))])
+      if (problem) {
+        // Сам ответ в журнал сервера (данные синтетические): без него не разобрать, ошибка это модели или защиты.
+        console.warn(`Ответ модели отвергнут: ${problem}`, JSON.stringify(answer))
+        return { kind: 'bad-answer' }
+      }
+      return { kind: 'ok', response: { answer, calls } }
     }
 
     // Сначала проверяем и выполняем, потом возвращаем модели ровно то, что выполнено:

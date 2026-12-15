@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { createNodeD1 } from '../dev/node-d1.ts'
 import { createRestAi } from '../dev/node-ai.ts'
 import type { ConsultantResponse, SummaryResponse } from '../shared/api.ts'
+import { compaSeverity, turnoverSeverity } from '../shared/rules.ts'
 import { UNIT_NAMES } from '../shared/types.ts'
 import { formatMoney, formatNumber, formatPercent, formatRatio } from '../src/format.ts'
 import {
+  answerProblem,
   checkArguments,
   type ChatMessage,
   type ChatModel,
@@ -119,6 +121,20 @@ describe('POST /api/consultant', () => {
       expect(row.compa_ratio).toBe(formatRatio(unit.compaRatio))
       expect(`${row.voluntary_turnover}${row.average_salary}${row.compa_ratio}`).not.toMatch(/\d\.\d/)
     }
+    // Итог по компании: те же строки, что в карточках дашборда.
+    const total = summary.total
+    expect(result.company_total).toMatchObject({
+      headcount: formatNumber(total.headcount),
+      voluntary_turnover: formatPercent(total.voluntaryTurnover),
+      compa_ratio: formatRatio(total.compaRatio),
+    })
+    // Флаги демо-правил совпадают с подсветкой на дашборде (shared/rules.ts).
+    for (const [index, unit] of summary.byUnit.entries()) {
+      expect(result.units[index].turnover_above_demo_rule).toBe(turnoverSeverity(unit.voluntaryTurnover) === 'danger')
+      expect(result.units[index].compa_below_demo_rule).toBe(compaSeverity(unit.compaRatio) === 'warning')
+    }
+    expect(result.units.map((u: { name: string; turnover_above_demo_rule: boolean }) => [u.name, u.turnover_above_demo_rule])).toContainEqual(['Наземная служба', true])
+    expect(result.units.map((u: { name: string; compa_below_demo_rule: boolean }) => [u.name, u.compa_below_demo_rule])).toContainEqual(['ТОиР', true])
     // Пороги приходят вместе с цифрами, и названы учебными.
     expect(result.demo_rules).toMatchObject({ turnover_above: formatPercent(20), compa_ratio_below: '0,90' })
   })
@@ -138,6 +154,9 @@ describe('POST /api/consultant', () => {
     expect(body.calls.map((call) => call.arguments)).toEqual(['{"unit":"ТОиР"}', '{"min_turnover":0}', '{"min_turnover":1000}'])
     // Ничего не нашлось: не ошибка, а пустой список.
     expect(body.calls[2]).toMatchObject({ ok: true, units: 0, error: null })
+    // Итог по компании остаётся при любом фильтре, даже если подразделений не нашлось.
+    expect(lastToolContent(requests[3]).company_total.headcount).toBe('170')
+    expect(lastToolContent(requests[3]).found).toBe(0)
   })
 
   it('если функцию не вызывали, журнал пуст', async () => {
@@ -280,6 +299,47 @@ describe('checkArguments', () => {
     const rows = await env.DB.prepare('SELECT name FROM org_units ORDER BY id').all<{ name: string }>()
     expect(rows.results.map((row) => row.name)).toEqual([...UNIT_NAMES])
     expect(FIND_UNITS_TOOL.function.parameters.properties.unit.enum).toEqual([...UNIT_NAMES])
+  })
+})
+
+describe('answerProblem (защита от мусора и выдуманных чисел)', () => {
+  const data = ['{"found":5,"units":[{"name":"ТОиР","headcount":"35","voluntary_turnover":"11,5 %","average_salary":"196 629 ₸","compa_ratio":"0,85"}],"company_total":{"voluntary_turnover":"13,2 %"},"demo_rules":{"turnover_above":"20,0 %","compa_ratio_below":"0,90"},"period":{"as_of":"2026-11-30"}}', 'Покажи 15 %']
+
+  it('пропускает числа из данных и из вопроса, в любой записи пробелов и десятичного знака', () => {
+    expect(answerProblem('У ТОиР текучесть 11,5 %, оклад 196 629 ₸, compa-ratio 0,85.', data)).toBeNull()
+    expect(answerProblem('Оклад 196\u00a0629 ₸, текучесть 11.5 %.', data)).toBeNull()
+    expect(answerProblem('Выше 15 %: ничего. Подразделений 5, данные на 30 ноября 2026.', data)).toBeNull()
+    // То же число в другой записи: «20 %» и «0,9» при «20,0 %» и «0,90» в данных.
+    expect(answerProblem('Порог 20 %, compa-ratio ниже 0,9.', data)).toBeNull()
+    expect(answerProblem('Привет. Чем могу помочь?', data)).toBeNull()
+  })
+
+  it('отвергает число, которого нет в данных (14,2 вместо 13,2)', () => {
+    expect(answerProblem('Текучесть по компании 14,2 %.', data)).toContain('14,2')
+    expect(answerProblem('Оклад 196 630 ₸.', data)).toContain('196630')
+    // Число не находится внутри другого: 13 не берётся из 13,2, а 5 из 35.
+    expect(answerProblem('Численность 13 человек.', data)).toContain('13')
+  })
+
+  it('отвергает служебные токены и чужие письменности', () => {
+    expect(answerProblem('<|channel>5767676767', data)).not.toBeNull()
+    expect(answerProblem('겠습니다.\n\nТекучесть 13,2 %.', data)).not.toBeNull()
+    expect(answerProblem('Текучесть 13,2 % 的', data)).not.toBeNull()
+  })
+
+  it('в запросе: выдуманное число даёт 502, а не ответ пользователю', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { ai } = fakeModel(toolCallReply({}), textReply('Текучесть по компании 14,2 %.'))
+    const response = await setup(ai).ask('Какая текучесть по компании?')
+    warn.mockRestore()
+    expect(response.status).toBe(502)
+    expect(await response.text()).not.toContain('14,2')
+  })
+
+  it('в запросе: верное число проходит', async () => {
+    const { ai } = fakeModel(toolCallReply({}), textReply('Текучесть по компании 13,2 %.'))
+    const response = await setup(ai).ask('Какая текучесть по компании?')
+    expect(response.status).toBe(200)
   })
 })
 
