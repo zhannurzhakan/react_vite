@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Header } from './components/Header.tsx'
 import { MetricCard, MetricCardSkeleton } from './components/MetricCard.tsx'
 import { ReseedDialog } from './components/ReseedDialog.tsx'
+import { ChartSkeleton, TableSkeleton } from './components/Skeletons.tsx'
 import { UnitFilter } from './components/UnitFilter.tsx'
 import { UnitTable } from './components/UnitTable.tsx'
 import { formatDate, formatMoneyShort, formatMonth, formatMoney, formatNumber, formatPercent, formatRatio } from './format.ts'
@@ -106,9 +107,16 @@ function App() {
           )}
         </section>
 
+        {!data && !error && (
+          <div className="flex flex-col gap-4 md:gap-6">
+            <ChartSkeleton />
+            <TableSkeleton />
+          </div>
+        )}
+
         {data && (
           <div className={`flex flex-col gap-4 md:gap-6 ${loading ? 'opacity-60' : ''}`}>
-            <Suspense fallback={<div className="h-[420px] animate-pulse rounded-xl bg-muted" aria-hidden="true" />}>
+            <Suspense fallback={<ChartSkeleton />}>
               <UnitChart data={data} />
             </Suspense>
             <UnitTable data={data} />

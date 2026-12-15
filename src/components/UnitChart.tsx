@@ -16,7 +16,10 @@ interface MetricView {
   severity: (value: number | null) => Severity
   /** Границы оси по значениям; `null` — как посчитает график (от нуля). */
   domain: (max: number) => [number, number]
-  ticks?: number[]
+  /** Деления оси (по значениям); без них график выберет сам. */
+  ticks?: (max: number) => number[]
+  /** Короткая подпись деления оси. */
+  axis: (value: number) => string
   /** Откуда растут столбцы: у compa-ratio от 1,00 (середина вилки), у остальных от нуля.
    *  Свойство baseValue у графика эту задачу не решило, поэтому рисуем отклонение от базовой линии. */
   baseline: number
@@ -29,6 +32,8 @@ const METRICS: Record<MetricKey, MetricView> = {
     severity: turnoverSeverity,
     // Ось всегда доходит дальше порога, чтобы линия порога была видна.
     domain: (max) => [0, Math.max(30, Math.ceil((max * 1.2) / 10) * 10)],
+    ticks: (max) => Array.from({ length: Math.max(30, Math.ceil((max * 1.2) / 10) * 10) / 10 + 1 }, (_, i) => i * 10),
+    axis: (value) => `${value} %`,
     baseline: 0,
   },
   headcount: {
@@ -36,6 +41,7 @@ const METRICS: Record<MetricKey, MetricView> = {
     format: formatNumber,
     severity: () => 'none',
     domain: (max) => [0, Math.ceil((max * 1.15) / 10) * 10],
+    axis: formatNumber,
     baseline: 0,
   },
   compaRatio: {
@@ -45,7 +51,8 @@ const METRICS: Record<MetricKey, MetricView> = {
     // Шкала вокруг 1,00: столбец влево означает «оклады ниже середины вилки», вправо — выше.
     // С нуля все значения выглядели бы почти одинаково.
     domain: () => [0.7, 1.2],
-    ticks: [0.7, 0.8, 0.9, 1, 1.1, 1.2],
+    ticks: () => [0.7, 0.8, 0.9, 1, 1.1, 1.2],
+    axis: formatRatio,
     baseline: 1,
   },
 }
@@ -82,7 +89,8 @@ export function UnitChart({ data }: { data: SummaryResponse }) {
     return { id: unit.id, name: unit.name, value, shift: value - view.baseline, severity: view.severity(unit[metric]) }
   })
   const selectedId = data.selected.unitId
-  const [min, max] = view.domain(Math.max(...rows.map((row) => row.value)))
+  const maxValue = Math.max(...rows.map((row) => row.value))
+  const [min, max] = view.domain(maxValue)
   // Ось и линии порогов тоже в отклонениях; подписи оси возвращают настоящее значение.
   const shifted = (value: number) => round2(value - view.baseline)
   const actual = (shift: number) => round2(shift + view.baseline)
@@ -148,8 +156,8 @@ export function UnitChart({ data }: { data: SummaryResponse }) {
             <XAxis
               type="number"
               domain={[shifted(min), shifted(max)]}
-              ticks={view.ticks?.map(shifted)}
-              tickFormatter={(value: number) => view.format(actual(value))}
+              ticks={view.ticks?.(maxValue).map(shifted)}
+              tickFormatter={(value: number) => view.axis(actual(value))}
               tickLine={false}
               axisLine={false}
               allowDataOverflow
