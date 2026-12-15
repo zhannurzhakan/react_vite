@@ -10,5 +10,5 @@ export interface Statement {
 export interface Db {
   prepare(sql: string): Statement
   // Все запросы выполняются одной транзакцией: либо все, либо ни одного.
-  batch(statements: Statement[]): Promise<unknown[]>
+  batch(statements: Statement[]): Promise<{ results: unknown[] }[]>
 }

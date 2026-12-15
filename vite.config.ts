@@ -24,13 +24,17 @@ function workerInNode(): Plugin {
     configureServer(server) {
       server.middlewares.use('/api', async (req, res, next) => {
         try {
-          env ??= server.ssrLoadModule('/dev/node-d1.ts').then((module) => ({ DB: module.createNodeD1() }))
+          env ??= server.ssrLoadModule('/dev/node-d1.ts').then((module) => ({ DB: module.createNodeD1(), RESET_KEY: process.env.RESET_KEY }))
           const { default: worker } = await server.ssrLoadModule('/worker/index.ts')
           const chunks: Uint8Array[] = []
           for await (const chunk of req) chunks.push(chunk)
           const response: Response = await worker.fetch(
             new Request(new URL(req.originalUrl ?? '/api', 'http://localhost'), {
               method: req.method,
+              // Заголовки нужны Worker'у: например, ключ перегенерации.
+              headers: Object.entries(req.headers).flatMap(([name, value]) =>
+                value === undefined ? [] : [[name, Array.isArray(value) ? value.join(', ') : value] as [string, string]],
+              ),
               body: chunks.length ? Buffer.concat(chunks) : undefined,
             }),
             await env,
