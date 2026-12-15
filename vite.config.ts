@@ -14,13 +14,17 @@ const lacksWorkerd =
   (darwinMajor < 22 || (darwinMajor === 22 && darwinMinor < 6))
 
 // Stand-in for the Worker in `vite dev` without workerd: runs it in Node.
-// It covers only what a plain fetch handler needs: no bindings, no `env`.
+// The only binding is `DB`: SQLite in memory with the migrations applied (dev/node-d1.ts),
+// which starts empty on every dev server start.
 function workerInNode(): Plugin {
+  let env: Promise<unknown> | undefined
+
   return {
     name: 'worker-in-node',
     configureServer(server) {
       server.middlewares.use('/api', async (req, res, next) => {
         try {
+          env ??= server.ssrLoadModule('/dev/node-d1.ts').then((module) => ({ DB: module.createNodeD1() }))
           const { default: worker } = await server.ssrLoadModule('/worker/index.ts')
           const chunks: Uint8Array[] = []
           for await (const chunk of req) chunks.push(chunk)
@@ -29,6 +33,7 @@ function workerInNode(): Plugin {
               method: req.method,
               body: chunks.length ? Buffer.concat(chunks) : undefined,
             }),
+            await env,
           )
           res.writeHead(response.status, Object.fromEntries(response.headers))
           res.end(Buffer.from(await response.arrayBuffer()))
