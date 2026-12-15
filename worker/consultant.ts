@@ -6,6 +6,8 @@
 import type { ConsultantCall, ConsultantResponse } from '../shared/api.ts'
 import { COMPA_WARNING_RATIO, compaSeverity, TURNOVER_ALERT_PERCENT, turnoverSeverity } from '../shared/rules.ts'
 import { CONSULTANT_MAX_QUESTION, UNIT_NAMES } from '../shared/types.ts'
+// Форматирование то же, что на дашборде: запятая в дробях, «11,5 %», «196 629 ₸».
+import { formatMoney, formatNumber, formatPercent, formatRatio } from '../src/format.ts'
 import type { Db } from './db.ts'
 import type { Env } from './env.ts'
 import { fail, json } from './http.ts'
@@ -76,8 +78,9 @@ export const FIND_UNITS_TOOL = {
 const SYSTEM_PROMPT = [
   'Ты консультант по HR-данным вымышленной авиакомпании SAMGAU. Отвечай по-русски, коротко, обычным текстом без Markdown.',
   'Все цифры бери только из результата функции find_units. Сам ничего не считай, не пересчитывай, не округляй иначе и не придумывай.',
+  'Значения в результате уже записаны по-русски (запятая в дробях, «11,5 %», «196 629 ₸», «0,85»). Переписывай их дословно, ничего не меняя в записи; «—» значит, что данных нет.',
   'Если функция вернула пустой список или ошибку, так и скажи: ничего не нашлось. Не подставляй другие цифры.',
-  `Пороги называй демо-правилами, а не нормами отрасли: текучесть выше ${TURNOVER_ALERT_PERCENT} % и compa-ratio ниже ${COMPA_WARNING_RATIO} это учебные значения.`,
+  `Пороги называй демо-правилами, а не нормами отрасли: текучесть выше ${formatPercent(TURNOVER_ALERT_PERCENT)} и compa-ratio ниже ${formatRatio(COMPA_WARNING_RATIO)} это учебные значения.`,
   'На приветствия отвечай коротко и без функции. Если вопрос не про HR-данные подразделений, скажи, что отвечаешь только на них.',
 ].join('\n')
 
@@ -142,17 +145,18 @@ export async function findUnits(db: Db, { unit, min_turnover }: FindUnitsArgs) {
     found: units.length,
     units: units.map((row) => ({
       name: row.name,
-      headcount: row.headcount,
-      voluntary_turnover_percent: row.turnover,
-      average_salary_tenge: round(row.averageSalary, 0),
-      compa_ratio: round(row.compaRatio, 2),
+      // Числа отдаются готовой строкой на русском, как на дашборде: модели остаётся переписать их дословно.
+      headcount: formatNumber(row.headcount),
+      voluntary_turnover: formatPercent(row.voluntaryTurnover),
+      average_salary: formatMoney(round(row.averageSalary, 0)),
+      compa_ratio: formatRatio(row.compaRatio),
       turnover_above_demo_rule: row.voluntaryTurnover === null ? null : turnoverSeverity(row.voluntaryTurnover) === 'danger',
       compa_below_demo_rule: row.compaRatio === null ? null : compaSeverity(row.compaRatio) === 'warning',
     })),
     demo_rules: {
       note: 'Учебные пороги, не нормы отрасли',
-      turnover_above_percent: TURNOVER_ALERT_PERCENT,
-      compa_ratio_below: COMPA_WARNING_RATIO,
+      turnover_above: formatPercent(TURNOVER_ALERT_PERCENT),
+      compa_ratio_below: formatRatio(COMPA_WARNING_RATIO),
     },
   }
 }

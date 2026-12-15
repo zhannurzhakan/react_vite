@@ -3,6 +3,7 @@ import { createNodeD1 } from '../dev/node-d1.ts'
 import { createRestAi } from '../dev/node-ai.ts'
 import type { ConsultantResponse, SummaryResponse } from '../shared/api.ts'
 import { UNIT_NAMES } from '../shared/types.ts'
+import { formatMoney, formatNumber, formatPercent, formatRatio } from '../src/format.ts'
 import {
   checkArguments,
   type ChatMessage,
@@ -111,13 +112,15 @@ describe('POST /api/consultant', () => {
     for (const [index, unit] of summary.byUnit.entries()) {
       const row = result.units[index]
       expect(row.name).toBe(unit.name)
-      expect(row.headcount).toBe(unit.headcount)
-      expect(row.voluntary_turnover_percent).toBeCloseTo(unit.voluntaryTurnover as number, 1)
-      expect(row.average_salary_tenge).toBeCloseTo(unit.averageSalary as number, 0)
-      expect(row.compa_ratio).toBeCloseTo(unit.compaRatio as number, 2)
+      // Те же строки, что рисует дашборд: по-русски, с запятой.
+      expect(row.headcount).toBe(formatNumber(unit.headcount))
+      expect(row.voluntary_turnover).toBe(formatPercent(Math.round((unit.voluntaryTurnover as number) * 10) / 10))
+      expect(row.average_salary).toBe(formatMoney(Math.round(unit.averageSalary as number)))
+      expect(row.compa_ratio).toBe(formatRatio(unit.compaRatio))
+      expect(`${row.voluntary_turnover}${row.average_salary}${row.compa_ratio}`).not.toMatch(/\d\.\d/)
     }
     // Пороги приходят вместе с цифрами, и названы учебными.
-    expect(result.demo_rules).toMatchObject({ turnover_above_percent: 20, compa_ratio_below: 0.9 })
+    expect(result.demo_rules).toMatchObject({ turnover_above: formatPercent(20), compa_ratio_below: '0,90' })
   })
 
   it('фильтрует по подразделению и по минимальной текучести', async () => {
