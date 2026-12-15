@@ -14,8 +14,9 @@ const lacksWorkerd =
   (darwinMajor < 22 || (darwinMajor === 22 && darwinMinor < 6))
 
 // Stand-in for the Worker in `vite dev` without workerd: runs it in Node.
-// The only binding is `DB`: SQLite in memory with the migrations applied (dev/node-d1.ts),
-// which starts empty on every dev server start.
+// Bindings: `DB` is SQLite in memory with the migrations applied (dev/node-d1.ts), empty on every
+// dev server start (the Worker fills it on the first request); `RESET_KEY` comes from the shell:
+// `RESET_KEY=any-test-key npm run dev`.
 function workerInNode(): Plugin {
   let env: Promise<unknown> | undefined
 

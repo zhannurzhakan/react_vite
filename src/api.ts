@@ -16,6 +16,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     throw new ApiRequestError(response.status, (body as ApiError | null)?.error ?? 'Не удалось выполнить запрос')
   }
+  // Например, в `npm run preview` на старом macOS API нет, и вместо JSON приходит страница сайта.
+  if (body === null) throw new ApiRequestError(response.status, 'API недоступен: сервер вернул не JSON')
   return body as T
 }
 
