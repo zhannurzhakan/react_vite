@@ -1,0 +1,31 @@
+// Единственное место, где сайт обращается к серверу: только /api.
+import type { ApiError, ReseedResponse, SummaryResponse } from '../shared/api.ts'
+
+export class ApiRequestError extends Error {
+  status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, init)
+  const body: unknown = await response.json().catch(() => null)
+  if (!response.ok) {
+    throw new ApiRequestError(response.status, (body as ApiError | null)?.error ?? 'Не удалось выполнить запрос')
+  }
+  return body as T
+}
+
+export const fetchSummary = (unitId: number | null, signal?: AbortSignal) =>
+  request<SummaryResponse>(unitId === null ? '/api/summary' : `/api/summary?unit=${unitId}`, { signal })
+
+/** Ключ уходит только в заголовок этого запроса и нигде не сохраняется. */
+export const reseed = (key: string, seed?: number) =>
+  request<ReseedResponse>('/api/admin/reseed', {
+    method: 'POST',
+    headers: { 'X-Reset-Key': key, 'Content-Type': 'application/json' },
+    body: JSON.stringify(seed === undefined ? {} : { seed }),
+  })

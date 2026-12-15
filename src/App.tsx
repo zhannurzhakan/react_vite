@@ -1,26 +1,119 @@
+import { lazy, Suspense, useState } from 'react'
 import { Info } from 'lucide-react'
+import type { ReseedResponse } from '../shared/api.ts'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
 import { Header } from './components/Header.tsx'
+import { MetricCard, MetricCardSkeleton } from './components/MetricCard.tsx'
+import { ReseedDialog } from './components/ReseedDialog.tsx'
+import { UnitFilter } from './components/UnitFilter.tsx'
+import { UnitTable } from './components/UnitTable.tsx'
+import { formatDate, formatMoneyShort, formatMonth, formatMoney, formatNumber, formatPercent, formatRatio } from './format.ts'
+import { useSummary } from './useSummary.ts'
+
+// График (recharts) тяжёлый: грузим отдельным файлом, чтобы карточки появлялись быстрее.
+const UnitChart = lazy(() => import('./components/UnitChart.tsx').then((module) => ({ default: module.UnitChart })))
 
 function App() {
+  const [unitId, setUnitId] = useState<number | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const { data, error, loading, reload } = useSummary(unitId)
+
+  function handleReseeded(result: ReseedResponse) {
+    setNotice(`Данные пересозданы (seed ${result.seed}): ${result.employees} сотрудников.`)
+    reload()
+  }
+
+  const metrics = data?.selected.metrics
+
   return (
     <div className="flex min-h-svh flex-col">
       <Header />
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 px-4 py-4 md:py-6">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 px-4 py-4 md:gap-6 md:py-6">
         <Alert>
           <Info />
           <AlertDescription>Данные вымышленные: авиакомпания SAMGAU и её сотрудники придуманы.</AlertDescription>
         </Alert>
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              <h1>Дашборд в разработке</h1>
-            </CardTitle>
-            <CardDescription>Здесь появятся численность, текучесть, оклады и compa-ratio.</CardDescription>
-          </CardHeader>
-        </Card>
+
+        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">{data?.selected.name ?? 'Вся компания'}</h1>
+            <p className="text-sm text-muted-foreground">
+              {data
+                ? `Период: ${formatMonth(data.period.from)} – ${formatMonth(data.period.to)}, состояние на ${formatDate(data.period.asOf)}`
+                : 'Загружаем данные…'}
+            </p>
+          </div>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <UnitFilter units={data?.byUnit ?? []} value={unitId} onChange={setUnitId} />
+            <ReseedDialog onDone={handleReseeded} />
+          </div>
+        </div>
+
+        {notice && (
+          <Alert role="status">
+            <AlertDescription>{notice}</AlertDescription>
+          </Alert>
+        )}
+
+        {error && (
+          <Alert variant="destructive" role="alert" className="items-center">
+            <AlertDescription className="flex flex-wrap items-center gap-3">
+              {error}
+              <Button variant="outline" size="sm" onClick={reload}>
+                Повторить
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
+
+        <section
+          aria-label="Ключевые метрики"
+          aria-busy={loading}
+          className={`grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 ${loading && data ? 'opacity-60' : ''}`}
+        >
+          {data && metrics ? (
+            <>
+              <MetricCard
+                label="Численность"
+                value={formatNumber(metrics.headcount)}
+                hint={`на ${formatDate(data.period.asOf)}`}
+              />
+              <MetricCard
+                label="Добровольная текучесть"
+                value={formatPercent(metrics.voluntaryTurnover)}
+                hint={`за ${data.period.months} мес.`}
+              />
+              <MetricCard
+                label="Средний оклад"
+                value={formatMoney(metrics.averageSalary)}
+                hint={`ФОТ отдельно: ${formatMoneyShort(metrics.fot)} в месяц`}
+              />
+              <MetricCard
+                label="Compa-Ratio"
+                value={formatRatio(metrics.compaRatio)}
+                hint="1,00 — середина вилки оклада"
+              />
+            </>
+          ) : (
+            !error && Array.from({ length: 4 }, (_, index) => <MetricCardSkeleton key={index} />)
+          )}
+        </section>
+
+        {data && (
+          <div className={`flex flex-col gap-4 md:gap-6 ${loading ? 'opacity-60' : ''}`}>
+            <Suspense fallback={<div className="h-[420px] animate-pulse rounded-xl bg-muted" aria-hidden="true" />}>
+              <UnitChart data={data} />
+            </Suspense>
+            <UnitTable data={data} />
+          </div>
+        )}
       </main>
+      <footer className="border-t py-6">
+        <p className="mx-auto max-w-6xl px-4 text-sm text-muted-foreground">
+          SAMGAU · HR-аналитика · демонстрационная платформа на синтетических данных
+        </p>
+      </footer>
     </div>
   )
 }
