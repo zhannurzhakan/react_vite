@@ -70,6 +70,8 @@ const FILL: Record<Severity, string> = {
 }
 
 const valueOf = (unit: UnitSummary, metric: MetricKey) => unit[metric] ?? 0
+// Без анимации для тех, кто отключил её в системе.
+const REDUCED_MOTION = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 const round2 = (value: number) => Math.round(value * 100) / 100
 
 interface LabelProps {
@@ -190,7 +192,7 @@ export function UnitChart({ data }: { data: SummaryResponse }) {
               content={<ChartTooltipContent hideLabel formatter={(value) => view.format(actual(Number(value)))} />}
             />
             {/* minPointSize: нулевое значение остаётся видимой тонкой полоской с подписью. */}
-            <Bar dataKey="shift" radius={4} minPointSize={2}>
+            <Bar dataKey="shift" radius={4} minPointSize={2} isAnimationActive={!REDUCED_MOTION} animationDuration={500}>
               {rows.map((row) => (
                 <Cell
                   key={row.id}
