@@ -28,3 +28,6 @@ dist-ssr
 .wrangler
 .dev.vars*
 .env*
+
+# Local tooling
+.claude/
