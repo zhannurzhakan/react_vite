@@ -86,6 +86,24 @@ describe('GET /api/summary', () => {
     check(body.total, expected(employees, body.byUnit.map((unit) => unit.id)))
   })
 
+  it('динамика: метрики на конец предыдущего месяца совпадают с формулами', async () => {
+    const { call } = setup()
+    const { employees } = generateDataset(DEFAULT_SEED)
+    const before = monthEnd('2026-10')
+
+    const company = (await (await call('/api/summary')).json()) as SummaryResponse
+    expect(company.previous.asOf).toBe(before)
+    expect(company.previous.metrics.headcount).toBe(headcountOn(employees, before))
+    expect(company.previous.metrics.fot).toBe(fotOn(employees, before))
+    expect(company.previous.metrics.averageSalary).toBeCloseTo(averageSalaryOn(employees, before) as number, 6)
+    expect(company.previous.metrics.compaRatio).toBeCloseTo(compaRatioOn(employees, before) as number, 9)
+
+    const unit = (await (await call('/api/summary?unit=3')).json()) as SummaryResponse
+    const own = employees.filter((e) => e.unit_id === 3)
+    expect(unit.previous.metrics.headcount).toBe(headcountOn(own, before))
+    expect(unit.previous.metrics.compaRatio).toBeCloseTo(compaRatioOn(own, before) as number, 9)
+  })
+
   it('фильтр по подразделению меняет карточки, но не таблицу', async () => {
     const { call } = setup()
     const all = (await (await call('/api/summary')).json()) as SummaryResponse

@@ -9,7 +9,19 @@ import { ReseedDialog } from './components/ReseedDialog.tsx'
 import { ChartSkeleton, TableSkeleton } from './components/Skeletons.tsx'
 import { UnitFilter } from './components/UnitFilter.tsx'
 import { UnitTable } from './components/UnitTable.tsx'
-import { formatDate, formatMoneyShort, formatMonth, formatMoney, formatNumber, formatPercent, formatRatio } from './format.ts'
+import {
+  changeInCount,
+  changeInPercent,
+  changeInRatio,
+  formatDate,
+  formatDayMonth,
+  formatMoney,
+  formatMoneyShort,
+  formatMonth,
+  formatNumber,
+  formatPercent,
+  formatRatio,
+} from './format.ts'
 import { compaSeverity, turnoverSeverity } from '../shared/rules.ts'
 import { compaNote, turnoverNote } from './severity.ts'
 import { useSummary } from './useSummary.ts'
@@ -28,6 +40,8 @@ function App() {
   }
 
   const metrics = data?.selected.metrics
+  const before = data?.previous.metrics
+  const versus = data ? `к ${formatDayMonth(data.previous.asOf)}` : ''
 
   return (
     <div className="flex min-h-svh flex-col">
@@ -81,11 +95,16 @@ function App() {
                 label="Численность"
                 value={formatNumber(metrics.headcount)}
                 hint={`на ${formatDate(data.period.asOf)}`}
+                change={before ? changeInCount(metrics.headcount, before.headcount) : null}
+                changeLabel={versus}
               />
               <MetricCard
                 label="Добровольная текучесть"
                 value={formatPercent(metrics.voluntaryTurnover)}
                 hint={`за ${data.period.months} мес.`}
+                // Текучесть считается за 12 месяцев, а данных за год до периода нет: сравнивать не с чем.
+                change={null}
+                changeLabel={versus}
                 severity={turnoverSeverity(metrics.voluntaryTurnover)}
                 note={turnoverNote(turnoverSeverity(metrics.voluntaryTurnover))}
               />
@@ -93,11 +112,15 @@ function App() {
                 label="Средний оклад"
                 value={formatMoney(metrics.averageSalary)}
                 hint={`ФОТ отдельно: ${formatMoneyShort(metrics.fot)} в месяц`}
+                change={before ? changeInPercent(metrics.averageSalary, before.averageSalary) : null}
+                changeLabel={versus}
               />
               <MetricCard
                 label="Compa-Ratio"
                 value={formatRatio(metrics.compaRatio)}
                 hint="1,00 — середина вилки оклада"
+                change={before ? changeInRatio(metrics.compaRatio, before.compaRatio) : null}
+                changeLabel={versus}
                 severity={compaSeverity(metrics.compaRatio)}
                 note={compaNote(compaSeverity(metrics.compaRatio))}
               />

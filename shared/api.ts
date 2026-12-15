@@ -11,6 +11,10 @@ export interface UnitMetrics {
   compaRatio: number | null
 }
 
+/** Метрики на конец предыдущего месяца: для динамики в карточках. Текучесть сюда не входит:
+ *  её считают за 12 месяцев, а данных за год до начала периода нет. */
+export type PreviousMetrics = Pick<UnitMetrics, 'headcount' | 'averageSalary' | 'fot' | 'compaRatio'>
+
 export interface UnitSummary extends UnitMetrics {
   id: number
   name: string
@@ -27,6 +31,8 @@ export interface SummaryResponse {
   }
   /** Метрики для карточек: выбранное подразделение или вся компания. */
   selected: { unitId: number | null; name: string; metrics: UnitMetrics }
+  /** То же на последний день предыдущего месяца (для выбранного подразделения или компании). */
+  previous: { asOf: string; metrics: PreviousMetrics }
   /** Строки таблицы и точки графика. */
   byUnit: UnitSummary[]
   total: UnitMetrics
