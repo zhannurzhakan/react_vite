@@ -1,5 +1,5 @@
 // Единственное место, где сайт обращается к серверу: только /api.
-import type { ApiError, ReseedResponse, SummaryResponse } from '../shared/api.ts'
+import type { ApiError, ConsultantResponse, ReseedResponse, SummaryResponse } from '../shared/api.ts'
 
 export class ApiRequestError extends Error {
   status: number
@@ -30,4 +30,12 @@ export const reseed = (key: string, seed?: number) =>
     method: 'POST',
     headers: { 'X-Reset-Key': key, 'Content-Type': 'application/json' },
     body: JSON.stringify(seed === undefined ? {} : { seed }),
+  })
+
+export const askConsultant = (question: string, signal?: AbortSignal) =>
+  request<ConsultantResponse>('/api/consultant', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question }),
+    signal,
   })
