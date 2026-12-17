@@ -1,5 +1,6 @@
-// ИИ-консультант: модель сама решает, вызвать ли функцию find_units. Цифры отдаёт код
-// (getSummary, те же, что на дашборде), модель их только пересказывает.
+// ИИ-консультант: модель сама решает, вызвать ли функцию (find_units, pay_gap_cost или get_time). Цифры отдаёт код
+// (getSummary, те же, что на дашборде; стоимость выравнивания считается из них; время берётся с часов сервера),
+// модель их только пересказывает.
 // Формат запроса и ответа: https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/
 // (tools: {type:'function', function:{...}}; ответ: choices[0].message.tool_calls[].function.arguments — JSON-строка;
 // результат функции: {role:'tool', tool_call_id, content}).
@@ -39,9 +40,14 @@ export type ChatMessage =
   | { role: 'assistant'; content: string | null; tool_calls?: ChatToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string }
 
+export interface ToolDefinition {
+  type: 'function'
+  function: { name: string; description: string; parameters: object }
+}
+
 export interface ChatRequest {
   messages: ChatMessage[]
-  tools: (typeof FIND_UNITS_TOOL)[]
+  tools: ToolDefinition[]
   tool_choice: 'auto' | 'none'
   temperature: number
   max_completion_tokens: number
@@ -75,15 +81,54 @@ export const FIND_UNITS_TOOL = {
   },
 } as const
 
+export const PAY_GAP_COST_TOOL = {
+  type: 'function',
+  function: {
+    name: 'pay_gap_cost',
+    description:
+      'Считает, сколько стоит поднять оклады подразделения, чтобы средний compa-ratio достиг целевого значения: ' +
+      'на сколько процентов поднять оклады и сколько это стоит в месяц и в год. Это оценка, а не бюджет. ' +
+      'Вызывай всегда, когда пользователь спрашивает, сколько стоит выровнять, подтянуть или поднять оклады, или во сколько обойдётся устранить отставание от середины вилки. ' +
+      'Не вызывай для вопросов о текущих цифрах без расчёта стоимости и для приветствий. Оба параметра необязательны: без цели берётся демо-правило, без подразделения считаются все',
+    parameters: {
+      type: 'object',
+      properties: {
+        unit: { type: 'string', enum: [...UNIT_NAMES], description: 'Название подразделения' },
+        target_compa_ratio: {
+          type: 'number',
+          description: 'Целевой compa-ratio, от 0,5 до 1,5 (например, 0,9). Это не проценты',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+} as const
+
+export const GET_TIME_TOOL = {
+  type: 'function',
+  function: {
+    name: 'get_time',
+    description:
+      'Возвращает точное текущее время с секундами: UTC и местное время Алматы, а также дату. ' +
+      'Вызывай всегда, когда пользователь спрашивает, который час, сколько времени, какая сегодня дата или какой сейчас день. ' +
+      'Не вызывай для приветствий и вопросов о подразделениях. Параметров нет',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+} as const
+
+const TOOLS: ToolDefinition[] = [FIND_UNITS_TOOL, PAY_GAP_COST_TOOL, GET_TIME_TOOL]
+
 const SYSTEM_PROMPT = [
   'Ты консультант по HR-данным вымышленной авиакомпании SAMGAU. Отвечай по-русски, коротко, обычным текстом без Markdown.',
-  'Все цифры бери только из результата функции find_units. Сам ничего не считай, не пересчитывай, не округляй иначе и не придумывай.',
+  'Все цифры бери только из результатов функций find_units, pay_gap_cost и get_time. Сам ничего не считай, не пересчитывай, не округляй иначе и не придумывай.',
   'Значения в результате уже записаны по-русски (запятая в дробях, «11,5 %», «196 629 ₸», «0,85»). Переписывай их дословно, ничего не меняя в записи; «—» значит, что данных нет.',
   'Если функция вернула пустой список или ошибку, так и скажи: ничего не нашлось. Не подставляй другие цифры.',
   'У каждой строки есть флаги turnover_above_demo_rule и compa_below_demo_rule: true значит, что значение нарушает демо-правило, false не нарушает, null данных нет. Проблемными местами называй только строки с true.',
   'Итог по всей компании лежит в company_total и не зависит от фильтров. Для вопросов про компанию в целом бери его; не складывай и не усредняй подразделения сам.',
   `Пороги называй демо-правилами, а не нормами отрасли: текучесть выше ${formatPercent(TURNOVER_ALERT_PERCENT)} и compa-ratio ниже ${formatRatio(COMPA_WARNING_RATIO)} это учебные значения.`,
-  'На приветствия отвечай коротко и без функции. Если вопрос не про HR-данные подразделений, скажи, что отвечаешь только на них.',
+  'Стоимость выравнивания окладов бери только из pay_gap_cost и называй оценкой: оклады условно растут на один процент у всех работающих подразделения. Если подразделение уже не ниже цели, стоимость нулевая. Стоимость по нескольким подразделениям не складывай, бери total.',
+  'Дату и время бери только из результата функции get_time и называй с указанием пояса (UTC или Алматы). Сам время не угадывай, часовые пояса не пересчитывай и интервалы не считай.',
+  'На приветствия отвечай коротко и без функции. Если вопрос не про HR-данные подразделений, не про стоимость выравнивания окладов и не про текущее время, скажи, что отвечаешь только на них.',
 ].join('\n')
 
 // --- Проверка аргументов, которые пришли от модели. Им нельзя верить.
@@ -97,8 +142,10 @@ type Checked = { ok: true; args: FindUnitsArgs } | { ok: false; error: string }
 const isUnitName = (value: unknown): value is (typeof UNIT_NAMES)[number] =>
   typeof value === 'string' && (UNIT_NAMES as readonly string[]).includes(value)
 
+type Parsed = { ok: true; value: Record<string, unknown> } | { ok: false; error: string }
+
 /** Аргументы приходят JSON-строкой (так в схеме модели); объект тоже принимаем. Остальное не читается. */
-export function checkArguments(raw: unknown): Checked {
+export function parseArguments(raw: unknown): Parsed {
   let value: unknown = raw
   if (typeof raw === 'string') {
     try {
@@ -110,8 +157,14 @@ export function checkArguments(raw: unknown): Checked {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return { ok: false, error: 'Аргументы должны быть JSON-объектом' }
   }
+  return { ok: true, value: value as Record<string, unknown> }
+}
 
-  const { unit, min_turnover } = value as Record<string, unknown>
+export function checkArguments(raw: unknown): Checked {
+  const parsed = parseArguments(raw)
+  if (!parsed.ok) return parsed
+
+  const { unit, min_turnover } = parsed.value
   const args: FindUnitsArgs = {}
   // null от модели значит «не задано»: так она часто пропускает необязательные поля.
   if (unit !== undefined && unit !== null) {
@@ -123,6 +176,37 @@ export function checkArguments(raw: unknown): Checked {
       return { ok: false, error: 'min_turnover должен быть числом (проценты)' }
     }
     args.min_turnover = min_turnover
+  }
+  return { ok: true, args }
+}
+
+export interface PayGapArgs {
+  unit?: string
+  target_compa_ratio?: number
+}
+
+export const MIN_TARGET_COMPA = 0.5
+export const MAX_TARGET_COMPA = 1.5
+
+export function checkPayGapArguments(raw: unknown): { ok: true; args: PayGapArgs } | { ok: false; error: string } {
+  const parsed = parseArguments(raw)
+  if (!parsed.ok) return parsed
+
+  const { unit, target_compa_ratio } = parsed.value
+  const args: PayGapArgs = {}
+  if (unit !== undefined && unit !== null) {
+    if (!isUnitName(unit)) return { ok: false, error: `unit должен быть одним из: ${UNIT_NAMES.join(', ')}` }
+    args.unit = unit
+  }
+  if (target_compa_ratio !== undefined && target_compa_ratio !== null) {
+    if (typeof target_compa_ratio !== 'number' || !Number.isFinite(target_compa_ratio)) {
+      return { ok: false, error: 'target_compa_ratio должен быть числом (например, 0.9)' }
+    }
+    // Модель любит писать 90 вместо 0,9: такое лучше отвергнуть, чем посчитать ерунду.
+    if (target_compa_ratio < MIN_TARGET_COMPA || target_compa_ratio > MAX_TARGET_COMPA) {
+      return { ok: false, error: `target_compa_ratio должен быть от ${MIN_TARGET_COMPA} до ${MAX_TARGET_COMPA} (например, 0.9), не в процентах` }
+    }
+    args.target_compa_ratio = target_compa_ratio
   }
   return { ok: true, args }
 }
@@ -166,6 +250,66 @@ export async function findUnits(db: Db, { unit, min_turnover }: FindUnitsArgs) {
       turnover_above: formatPercent(TURNOVER_ALERT_PERCENT),
       compa_ratio_below: formatRatio(COMPA_WARNING_RATIO),
     },
+  }
+}
+
+// --- pay_gap_cost: единственное место, где есть своя формула. Остальные цифры берутся из getSummary.
+// Сценарий: оклады всех работающих в подразделении растут на один и тот же процент. Compa-ratio это среднее
+// «оклад / середина вилки», при таком росте оно умножается на тот же коэффициент k, поэтому k = цель / текущий,
+// а добавка к ФОТ (он месячный) = ФОТ × (k − 1). Подразделение, которое на экране уже не ниже цели, стоит 0.
+export function payGapCost(fot: number, compaRatio: number | null, target: number) {
+  if (compaRatio === null || compaRatio <= 0) return null
+  if (Math.round(compaRatio * 100) >= Math.round(target * 100)) return { raisePercent: 0, perMonth: 0 }
+  const k = target / compaRatio
+  return { raisePercent: (k - 1) * 100, perMonth: fot * (k - 1) }
+}
+
+export async function payGap(db: Db, { unit, target_compa_ratio }: PayGapArgs) {
+  await ensureSeeded(db)
+  const summary = await getSummary(db, null)
+  if (summary === null || summary === 'unknown-unit') return null
+
+  const target = target_compa_ratio ?? COMPA_WARNING_RATIO
+  const rows = summary.byUnit
+    .filter((row) => unit === undefined || row.name === unit)
+    .map((row) => ({ row, cost: payGapCost(row.fot, row.compaRatio, target) }))
+
+  const perMonth = rows.reduce((total, { cost }) => total + (cost?.perMonth ?? 0), 0)
+  return {
+    period: { as_of: summary.period.asOf },
+    method: 'Оценка: оклады всех работающих в подразделении растут на один и тот же процент, пока средний compa-ratio не достигнет цели. Это не бюджет и не прогноз',
+    target_compa_ratio: formatRatio(target),
+    target_is_demo_rule: Math.round(target * 100) === Math.round(COMPA_WARNING_RATIO * 100),
+    found: rows.length,
+    units: rows.map(({ row, cost }) => ({
+      name: row.name,
+      compa_ratio: formatRatio(row.compaRatio),
+      payroll_per_month: formatMoney(round(row.fot, 0)),
+      raise_percent: cost === null ? formatPercent(null) : formatPercent(cost.raisePercent),
+      cost_per_month: cost === null ? formatMoney(null) : formatMoney(round(cost.perMonth, 0)),
+      cost_per_year: cost === null ? formatMoney(null) : formatMoney(round(cost.perMonth * 12, 0)),
+    })),
+    // Итог считается кодом: модель не должна складывать суммы подразделений сама.
+    total: {
+      units_below_target: rows.filter(({ cost }) => cost !== null && cost.perMonth > 0).length,
+      cost_per_month: formatMoney(round(perMonth, 0)),
+      cost_per_year: formatMoney(round(perMonth * 12, 0)),
+    },
+  }
+}
+
+// --- get_time: время с часов сервера. Модель его сама не знает и считать не должна, поэтому отдаём готовые строки.
+const TIME_ZONE = 'Asia/Almaty' // Казахстан, как и тенге в данных; без перехода на летнее время
+
+export function getTime(now: Date) {
+  const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('ru-RU', { timeZone: TIME_ZONE, ...options })
+  const date = format({ dateStyle: 'long' }).format(now) // «16 декабря 2026 г.»
+  const time = format({ hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(now) // «14:31:07»
+  const offset = format({ timeZoneName: 'shortOffset' }).formatToParts(now).find((part) => part.type === 'timeZoneName')?.value
+  return {
+    utc: `${now.toISOString().slice(0, 19)}Z`,
+    almaty: `${date}, ${time}`,
+    almaty_time_zone: `Алматы, ${(offset ?? 'GMT+5').replace('GMT', 'UTC')}`,
   }
 }
 
@@ -233,7 +377,45 @@ export type ConsultResult =
 
 const toolContent = (value: unknown) => JSON.stringify(value)
 
-export async function consult(ai: ChatModel, db: Db, question: string): Promise<ConsultResult> {
+/** Выполняет одну функцию, о которой попросила модель. `sent` это аргументы, которые вернутся модели: только проверенные, иначе {}. */
+async function runTool(name: string, rawArguments: unknown, db: Db, now: () => Date) {
+  const failed = (error: string, sent = '{}') => ({
+    sent,
+    entry: { name: name.slice(0, 60), arguments: sent, ok: false, units: null, error } satisfies ConsultantCall,
+    content: toolContent({ error }),
+  })
+
+  if (name === FIND_UNITS_TOOL.function.name) {
+    const checked = checkArguments(rawArguments)
+    if (!checked.ok) return failed(checked.error)
+    const sent = JSON.stringify(checked.args)
+    const found = await findUnits(db, checked.args)
+    if (found === null) return failed('Данных пока нет', sent)
+    return { sent, entry: { name, arguments: sent, ok: true, units: found.found, error: null } satisfies ConsultantCall, content: toolContent(found) }
+  }
+
+  if (name === PAY_GAP_COST_TOOL.function.name) {
+    const checked = checkPayGapArguments(rawArguments)
+    if (!checked.ok) return failed(checked.error)
+    const sent = JSON.stringify(checked.args)
+    const found = await payGap(db, checked.args)
+    if (found === null) return failed('Данных пока нет', sent)
+    return { sent, entry: { name, arguments: sent, ok: true, units: found.found, error: null } satisfies ConsultantCall, content: toolContent(found) }
+  }
+
+  if (name === GET_TIME_TOOL.function.name) {
+    // Параметров нет: нечитаемые аргументы отвергаются так же, как у find_units; лишние поля отбрасываются.
+    const parsed = parseArguments(rawArguments)
+    if (!parsed.ok) return failed(parsed.error)
+    // units: null, потому что подразделений функция не возвращает.
+    return { sent: '{}', entry: { name, arguments: '{}', ok: true, units: null, error: null } satisfies ConsultantCall, content: toolContent(getTime(now())) }
+  }
+
+  return failed('Такой функции нет. Доступны только find_units, pay_gap_cost и get_time')
+}
+
+/** `now` подменяется в тестах: время должно быть известно заранее. */
+export async function consult(ai: ChatModel, db: Db, question: string, now: () => Date = () => new Date()): Promise<ConsultResult> {
   const messages: ChatMessage[] = [
     { role: 'system', content: SYSTEM_PROMPT },
     { role: 'user', content: question },
@@ -246,7 +428,7 @@ export async function consult(ai: ChatModel, db: Db, question: string): Promise<
     try {
       raw = await ai.run(MODEL, {
         messages,
-        tools: [FIND_UNITS_TOOL],
+        tools: TOOLS,
         // На последнем круге функции запрещены: модель обязана ответить текстом.
         tool_choice: last ? 'none' : 'auto',
         temperature: 0.2,
@@ -290,30 +472,8 @@ export async function consult(ai: ChatModel, db: Db, question: string): Promise<
     const results: ChatMessage[] = []
     for (const call of requested) {
       const name = typeof call.name === 'string' ? call.name : ''
-      const checked = name === FIND_UNITS_TOOL.function.name ? checkArguments(call.arguments) : null
-      const sent = checked?.ok ? JSON.stringify(checked.args) : '{}'
+      const { sent, entry, content } = await runTool(name, call.arguments, db, now)
       echoed.push({ id: call.id, type: 'function', function: { name, arguments: sent } })
-
-      let entry: ConsultantCall
-      let content: string
-      if (checked === null) {
-        const error = 'Такой функции нет. Доступна только find_units'
-        entry = { name: name.slice(0, 60), arguments: sent, ok: false, units: null, error }
-        content = toolContent({ error })
-      } else if (!checked.ok) {
-        entry = { name, arguments: sent, ok: false, units: null, error: checked.error }
-        content = toolContent({ error: checked.error })
-      } else {
-        const found = await findUnits(db, checked.args)
-        if (found === null) {
-          const error = 'Данных пока нет'
-          entry = { name, arguments: sent, ok: false, units: null, error }
-          content = toolContent({ error })
-        } else {
-          entry = { name, arguments: sent, ok: true, units: found.found, error: null }
-          content = toolContent(found)
-        }
-      }
       calls.push(entry)
       results.push({ role: 'tool', tool_call_id: call.id, content })
     }
