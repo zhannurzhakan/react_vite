@@ -19,7 +19,7 @@ function CallRow({ call }: { call: ConsultantCall }) {
         {call.name}({call.arguments === '{}' ? '' : call.arguments})
       </code>
       <span className={call.ok ? 'text-muted-foreground' : 'text-destructive'}>
-        {call.ok ? `вернул подразделений: ${call.units}` : `ошибка: ${call.error}`}
+        {call.ok ? (call.units === null ? 'вернул время' : `вернул подразделений: ${call.units}`) : `ошибка: ${call.error}`}
       </span>
     </li>
   )

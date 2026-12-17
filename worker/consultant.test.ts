@@ -2,15 +2,23 @@ import { describe, expect, it, vi } from 'vitest'
 import { createNodeD1 } from '../dev/node-d1.ts'
 import { createRestAi } from '../dev/node-ai.ts'
 import type { ConsultantResponse, SummaryResponse } from '../shared/api.ts'
+import { compaSeverity, turnoverSeverity } from '../shared/rules.ts'
 import { UNIT_NAMES } from '../shared/types.ts'
 import { formatMoney, formatNumber, formatPercent, formatRatio } from '../src/format.ts'
 import {
+  answerProblem,
   checkArguments,
+  consult,
+  GET_TIME_TOOL,
+  getTime,
   type ChatMessage,
   type ChatModel,
   type ChatRequest,
+  checkPayGapArguments,
   FIND_UNITS_TOOL,
   MODEL,
+  PAY_GAP_COST_TOOL,
+  payGapCost,
   UNAVAILABLE,
 } from './consultant.ts'
 import worker, { type Env } from './index.ts'
@@ -74,7 +82,7 @@ describe('POST /api/consultant', () => {
     expect(response.status).toBe(200)
 
     const first = requests[0]
-    expect(first.tools).toEqual([FIND_UNITS_TOOL])
+    expect(first.tools).toEqual([FIND_UNITS_TOOL, PAY_GAP_COST_TOOL, GET_TIME_TOOL])
     expect(first.tools[0].type).toBe('function')
     expect(first.tools[0].function.name).toBe('find_units')
     expect(first.tools[0].function.description).toBe(
@@ -119,6 +127,20 @@ describe('POST /api/consultant', () => {
       expect(row.compa_ratio).toBe(formatRatio(unit.compaRatio))
       expect(`${row.voluntary_turnover}${row.average_salary}${row.compa_ratio}`).not.toMatch(/\d\.\d/)
     }
+    // Итог по компании: те же строки, что в карточках дашборда.
+    const total = summary.total
+    expect(result.company_total).toMatchObject({
+      headcount: formatNumber(total.headcount),
+      voluntary_turnover: formatPercent(total.voluntaryTurnover),
+      compa_ratio: formatRatio(total.compaRatio),
+    })
+    // Флаги демо-правил совпадают с подсветкой на дашборде (shared/rules.ts).
+    for (const [index, unit] of summary.byUnit.entries()) {
+      expect(result.units[index].turnover_above_demo_rule).toBe(turnoverSeverity(unit.voluntaryTurnover) === 'danger')
+      expect(result.units[index].compa_below_demo_rule).toBe(compaSeverity(unit.compaRatio) === 'warning')
+    }
+    expect(result.units.map((u: { name: string; turnover_above_demo_rule: boolean }) => [u.name, u.turnover_above_demo_rule])).toContainEqual(['Наземная служба', true])
+    expect(result.units.map((u: { name: string; compa_below_demo_rule: boolean }) => [u.name, u.compa_below_demo_rule])).toContainEqual(['ТОиР', true])
     // Пороги приходят вместе с цифрами, и названы учебными.
     expect(result.demo_rules).toMatchObject({ turnover_above: formatPercent(20), compa_ratio_below: '0,90' })
   })
@@ -138,6 +160,9 @@ describe('POST /api/consultant', () => {
     expect(body.calls.map((call) => call.arguments)).toEqual(['{"unit":"ТОиР"}', '{"min_turnover":0}', '{"min_turnover":1000}'])
     // Ничего не нашлось: не ошибка, а пустой список.
     expect(body.calls[2]).toMatchObject({ ok: true, units: 0, error: null })
+    // Итог по компании остаётся при любом фильтре, даже если подразделений не нашлось.
+    expect(lastToolContent(requests[3]).company_total.headcount).toBe('170')
+    expect(lastToolContent(requests[3]).found).toBe(0)
   })
 
   it('если функцию не вызывали, журнал пуст', async () => {
@@ -280,6 +305,217 @@ describe('checkArguments', () => {
     const rows = await env.DB.prepare('SELECT name FROM org_units ORDER BY id').all<{ name: string }>()
     expect(rows.results.map((row) => row.name)).toEqual([...UNIT_NAMES])
     expect(FIND_UNITS_TOOL.function.parameters.properties.unit.enum).toEqual([...UNIT_NAMES])
+  })
+})
+
+describe('answerProblem (защита от мусора и выдуманных чисел)', () => {
+  const data = ['{"found":5,"units":[{"name":"ТОиР","headcount":"35","voluntary_turnover":"11,5 %","average_salary":"196 629 ₸","compa_ratio":"0,85"}],"company_total":{"voluntary_turnover":"13,2 %"},"demo_rules":{"turnover_above":"20,0 %","compa_ratio_below":"0,90"},"period":{"as_of":"2026-11-30"}}', 'Покажи 15 %']
+
+  it('пропускает числа из данных и из вопроса, в любой записи пробелов и десятичного знака', () => {
+    expect(answerProblem('У ТОиР текучесть 11,5 %, оклад 196 629 ₸, compa-ratio 0,85.', data)).toBeNull()
+    expect(answerProblem('Оклад 196\u00a0629 ₸, текучесть 11.5 %.', data)).toBeNull()
+    expect(answerProblem('Выше 15 %: ничего. Подразделений 5, данные на 30 ноября 2026.', data)).toBeNull()
+    // То же число в другой записи: «20 %» и «0,9» при «20,0 %» и «0,90» в данных.
+    expect(answerProblem('Порог 20 %, compa-ratio ниже 0,9.', data)).toBeNull()
+    expect(answerProblem('Привет. Чем могу помочь?', data)).toBeNull()
+  })
+
+  it('отвергает число, которого нет в данных (14,2 вместо 13,2)', () => {
+    expect(answerProblem('Текучесть по компании 14,2 %.', data)).toContain('14,2')
+    expect(answerProblem('Оклад 196 630 ₸.', data)).toContain('196630')
+    // Число не находится внутри другого: 13 не берётся из 13,2, а 5 из 35.
+    expect(answerProblem('Численность 13 человек.', data)).toContain('13')
+  })
+
+  it('отвергает служебные токены и чужие письменности', () => {
+    expect(answerProblem('<|channel>5767676767', data)).not.toBeNull()
+    expect(answerProblem('겠습니다.\n\nТекучесть 13,2 %.', data)).not.toBeNull()
+    expect(answerProblem('Текучесть 13,2 % 的', data)).not.toBeNull()
+  })
+
+  it('в запросе: выдуманное число даёт 502, а не ответ пользователю', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { ai } = fakeModel(toolCallReply({}), textReply('Текучесть по компании 14,2 %.'))
+    const response = await setup(ai).ask('Какая текучесть по компании?')
+    warn.mockRestore()
+    expect(response.status).toBe(502)
+    expect(await response.text()).not.toContain('14,2')
+  })
+
+  it('в запросе: верное число проходит', async () => {
+    const { ai } = fakeModel(toolCallReply({}), textReply('Текучесть по компании 13,2 %.'))
+    const response = await setup(ai).ask('Какая текучесть по компании?')
+    expect(response.status).toBe(200)
+  })
+})
+
+describe('get_time', () => {
+  // Часы подменены: 16 декабря 2026, 09:31:07 по UTC = 14:31:07 в Алматы (UTC+5).
+  const clock = () => new Date('2026-12-16T09:31:07Z')
+  const ALMATY = '16 декабря 2026 г., 14:31:07'
+
+  it('описание функции без параметров', () => {
+    expect(GET_TIME_TOOL.function.name).toBe('get_time')
+    expect(GET_TIME_TOOL.function.parameters).toEqual({ type: 'object', properties: {}, additionalProperties: false })
+    expect(GET_TIME_TOOL.function.description).toContain('Вызывай всегда, когда пользователь спрашивает, который час')
+    expect(GET_TIME_TOOL.function.description).toContain('Не вызывай для приветствий')
+  })
+
+  it('время: UTC, Алматы и пояс готовыми строками, секунды на месте', () => {
+    expect(getTime(clock())).toEqual({ utc: '2026-12-16T09:31:07Z', almaty: ALMATY, almaty_time_zone: 'Алматы, UTC+5' })
+  })
+
+  it('переход через полночь по Алматы: дата меняется, часы 00, а не 24', () => {
+    expect(getTime(new Date('2026-12-31T19:00:00Z')).almaty).toBe('1 января 2027 г., 00:00:00')
+    expect(getTime(new Date('2026-12-31T18:59:59Z')).almaty).toBe('31 декабря 2026 г., 23:59:59')
+  })
+
+  it('модель просит время: код отдаёт часы сервера, ответ с этим временем проходит', async () => {
+    const { ai, requests } = fakeModel(toolCallReply({}, 'get_time'), textReply('Сейчас 16 декабря 2026 г., 14:31:07 по Алматы (UTC+5).'))
+    const result = await consult(ai, createNodeD1(), 'Который час?', clock)
+
+    expect(result).toEqual({
+      kind: 'ok',
+      response: {
+        answer: 'Сейчас 16 декабря 2026 г., 14:31:07 по Алматы (UTC+5).',
+        calls: [{ name: 'get_time', arguments: '{}', ok: true, units: null, error: null }],
+      },
+    })
+    expect(JSON.parse((toolMessages(requests[1])[0] as { content: string }).content)).toEqual({
+      utc: '2026-12-16T09:31:07Z',
+      almaty: ALMATY,
+      almaty_time_zone: 'Алматы, UTC+5',
+    })
+  })
+
+  it('выдуманное время отвергается: 14:35 нет в данных', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { ai } = fakeModel(toolCallReply({}, 'get_time'), textReply('Сейчас примерно 14:35.'))
+    const result = await consult(ai, createNodeD1(), 'Который час?', clock)
+    warn.mockRestore()
+    expect(result).toEqual({ kind: 'bad-answer' })
+  })
+
+  it('лишние поля отбрасываются и не уходят назад; нечитаемые аргументы заменяются на {} с ошибкой', async () => {
+    const { ai, requests } = fakeModel(
+      toolCallReply({ timezone: 'Europe/Moscow' }, 'get_time'),
+      toolCallReply('{"timezone": ,,', 'get_time', 'call_2'),
+      textReply('Время получить не удалось.'),
+    )
+    const result = await consult(ai, createNodeD1(), 'Сколько времени?', clock)
+    expect(result.kind).toBe('ok')
+
+    const echoed = (requests[2].messages.filter((m) => m.role === 'assistant') as Extract<ChatMessage, { role: 'assistant' }>[]).flatMap((m) => m.tool_calls ?? [])
+    expect(echoed.map((call) => call.function.arguments)).toEqual(['{}', '{}'])
+    expect(JSON.stringify(requests[2].messages)).not.toContain('Moscow')
+    expect(JSON.stringify(requests[2].messages)).not.toContain(',,')
+    if (result.kind === 'ok') {
+      expect(result.response.calls).toEqual([
+        { name: 'get_time', arguments: '{}', ok: true, units: null, error: null },
+        { name: 'get_time', arguments: '{}', ok: false, units: null, error: 'Аргументы не читаются как JSON' },
+      ])
+    }
+  })
+
+  it('обе функции за один вопрос: сначала данные, потом время', async () => {
+    const { ai, requests } = fakeModel(
+      toolCallReply({}),
+      toolCallReply({}, 'get_time', 'call_2'),
+      textReply('Численность по компании 170, время 14:31:07.'),
+    )
+    const result = await consult(ai, createNodeD1(), 'Численность и время?', clock)
+    expect(result.kind).toBe('ok')
+    if (result.kind === 'ok') expect(result.response.calls.map((call) => [call.name, call.ok])).toEqual([['find_units', true], ['get_time', true]])
+    expect(requests.at(-1)?.messages.filter((m) => m.role === 'tool')).toHaveLength(2)
+  })
+
+  it('через HTTP: функция выполняется на часах сервера, журнал с get_time', async () => {
+    const { ai } = fakeModel(toolCallReply({}, 'get_time'), textReply('Время получено.'))
+    const body = (await (await setup(ai).ask('Который час?')).json()) as ConsultantResponse
+    expect(body).toEqual({ answer: 'Время получено.', calls: [{ name: 'get_time', arguments: '{}', ok: true, units: null, error: null }] })
+  })
+})
+
+describe('pay_gap_cost', () => {
+  it('описание и параметры', () => {
+    expect(PAY_GAP_COST_TOOL.function.name).toBe('pay_gap_cost')
+    expect(PAY_GAP_COST_TOOL.function.parameters).not.toHaveProperty('required')
+    expect(PAY_GAP_COST_TOOL.function.parameters.properties.unit.enum).toEqual([...UNIT_NAMES])
+    expect(PAY_GAP_COST_TOOL.function.description).toContain('Вызывай всегда, когда')
+    expect(PAY_GAP_COST_TOOL.function.description).toContain('Не вызывай')
+  })
+
+  it('формула: оклады растут на один процент, compa умножается на k, добавка = ФОТ × (k − 1)', () => {
+    // compa 0,80 → цель 0,90: k = 1,125, +12,5 %; ФОТ 1 000 000 → 125 000 в месяц.
+    const cost = payGapCost(1_000_000, 0.8, 0.9)
+    expect(cost?.raisePercent).toBeCloseTo(12.5, 10)
+    expect(cost?.perMonth).toBeCloseTo(125_000, 6)
+    // Не ниже цели (на экране «0,90»): стоимость 0, а не копейки.
+    expect(payGapCost(1_000_000, 0.896, 0.9)).toEqual({ raisePercent: 0, perMonth: 0 })
+    expect(payGapCost(1_000_000, 1.1, 0.9)).toEqual({ raisePercent: 0, perMonth: 0 })
+    // Нет данных: нет и расчёта.
+    expect(payGapCost(1_000_000, null, 0.9)).toBeNull()
+  })
+
+  it('проверка аргументов', () => {
+    expect(checkPayGapArguments('{"unit":"ТОиР","target_compa_ratio":0.95}')).toEqual({ ok: true, args: { unit: 'ТОиР', target_compa_ratio: 0.95 } })
+    expect(checkPayGapArguments('{"unit":null,"target_compa_ratio":null}')).toEqual({ ok: true, args: {} })
+    expect(checkPayGapArguments('{')).toMatchObject({ ok: false })
+    expect(checkPayGapArguments({ unit: 'Бухгалтерия' })).toMatchObject({ ok: false })
+    expect(checkPayGapArguments({ target_compa_ratio: '0.9' })).toMatchObject({ ok: false })
+    // 90 вместо 0,9 отвергается, а не считается.
+    expect(checkPayGapArguments({ target_compa_ratio: 90 })).toMatchObject({ ok: false })
+    expect(checkPayGapArguments({ target_compa_ratio: 0.4 })).toMatchObject({ ok: false })
+  })
+
+  it('без аргументов: цель = демо-правило, все подразделения; цифры сходятся с дашбордом', async () => {
+    const { ai, requests } = fakeModel(toolCallReply({}, 'pay_gap_cost'), textReply('Готово.'))
+    const { env, ask } = setup(ai)
+    const response = await ask('Сколько стоит подтянуть оклады?')
+    expect(response.status).toBe(200)
+
+    const result = lastToolContent(requests[1])
+    expect(result.target_compa_ratio).toBe(formatRatio(0.9))
+    expect(result.target_is_demo_rule).toBe(true)
+    expect(result.found).toBe(5)
+
+    const summary = (await (await worker.fetch(incoming('http://test/api/summary'), env)).json()) as SummaryResponse
+    let monthly = 0
+    for (const row of result.units as { name: string; compa_ratio: string; cost_per_month: string }[]) {
+      const source = summary.byUnit.find((unit) => unit.name === row.name)!
+      expect(row.compa_ratio).toBe(formatRatio(source.compaRatio))
+      const expected = payGapCost(source.fot, source.compaRatio, 0.9)
+      expect(row.cost_per_month).toBe(formatMoney(Math.round(expected?.perMonth ?? 0)))
+      monthly += expected?.perMonth ?? 0
+    }
+    expect(result.total.cost_per_month).toBe(formatMoney(Math.round(monthly)))
+    expect(result.total.cost_per_year).toBe(formatMoney(Math.round(monthly * 12)))
+
+    const body = (await response.json()) as ConsultantResponse
+    expect(body.calls).toEqual([{ name: 'pay_gap_cost', arguments: '{}', ok: true, units: 5, error: null }])
+  })
+
+  it('одно подразделение и своя цель', async () => {
+    const { ai, requests } = fakeModel(toolCallReply({ unit: 'ТОиР', target_compa_ratio: 1 }, 'pay_gap_cost'), textReply('Готово.'))
+    const { ask } = setup(ai)
+    const response = await ask('Сколько стоит довести ТОиР до середины вилки?')
+    const result = lastToolContent(requests[1])
+    expect(result.found).toBe(1)
+    expect(result.units[0].name).toBe('ТОиР')
+    expect(result.target_compa_ratio).toBe(formatRatio(1))
+    expect(result.target_is_demo_rule).toBe(false)
+    const body = (await response.json()) as ConsultantResponse
+    expect(body.calls[0]).toMatchObject({ name: 'pay_gap_cost', arguments: '{"unit":"ТОиР","target_compa_ratio":1}', ok: true, units: 1 })
+  })
+
+  it('плохие аргументы: функция не выполняется, модель получает ошибку, журнал помечает её', async () => {
+    const { ai, requests } = fakeModel(toolCallReply({ target_compa_ratio: 90 }, 'pay_gap_cost'), textReply('Не получилось.'))
+    const { ask } = setup(ai)
+    const body = (await (await ask('Сколько стоит поднять до 90?')).json()) as ConsultantResponse
+    expect(body.calls).toEqual([
+      { name: 'pay_gap_cost', arguments: '{}', ok: false, units: null, error: expect.stringContaining('target_compa_ratio') },
+    ])
+    expect(lastToolContent(requests[1])).toHaveProperty('error')
   })
 })
 
