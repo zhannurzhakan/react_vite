@@ -222,8 +222,11 @@ const pay: TopicFn = (people, c) => {
   return {
     at_band_minimum: formatNumber(now.filter((person) => person.salary === person.salary_min).length),
     at_band_maximum: formatNumber(now.filter((person) => person.salary === person.salary_max).length),
+    compa_ratio: formatRatio(avg(now.map((person) => person.salary / person.salary_mid))),
+    below_band_midpoint: countLabel(now.filter((person) => person.salary < person.salary_mid).length, now.length),
+    above_band_midpoint: countLabel(now.filter((person) => person.salary > person.salary_mid).length, now.length),
     salary_to_market: formatRatio(marketRatio),
-    below_market_percent: formatPercent(marketRatio === null ? null : round((1 - marketRatio) * 100, 1)),
+    average_gap_below_market_percent: formatPercent(marketRatio === null ? null : round((1 - marketRatio) * 100, 1)),
     average_salary_now: formatMoney(round(avg(withPrev.map((person) => person.salary)))),
     average_salary_year_ago: formatMoney(round(avg(withPrev.map((person) => person.x.salary_prev!)))),
     average_raise_12m: formatPercent(avg(raises)),
@@ -511,7 +514,7 @@ const TOPICS: Record<HrTopicId, { run: TopicFn; method: string }> = {
     method:
       'Текучесть за 12 месяцев. Первый год: ушёл не позже чем через 365 дней после приёма. Стоимость замены одного ушедшего = средняя стоимость найма + два месячных оклада на адаптацию; стоимость текучести = добровольные уходы × стоимость замены. Это оценка',
   },
-  pay: { run: pay, method: 'Работающие на последний день периода. Рынок это середина вилки грейда на рынке (salary_to_market = оклад / рынок, ниже 1 значит ниже рынка). Прибавка за год считается по тем, кто работал год назад' },
+  pay: { run: pay, method: 'Работающие на последний день периода. compa_ratio: оклад к середине вилки грейда в компании (1,00 середина, ниже 1 ниже середины); below_band_midpoint и above_band_midpoint: сколько сотрудников ниже и выше середины вилки. Рынок это рыночная середина грейда: salary_to_market = оклад / рынок (ниже 1 значит ниже рынка), average_gap_below_market_percent: на сколько процентов в среднем оклады ниже рынка (минус значит выше). Прибавка за год считается по тем, кто работал год назад' },
   budget: { run: budget, method: 'ФОТ месячный, факт из срезов по месяцам и бюджет из тех же срезов. Прогноз: нынешний ФОТ × 12 при неизменном составе и окладах. Движения: оклады принятых за период (кто ещё работает) и ушедших' },
   hiring: { run: hiring, method: 'Наём за 12 месяцев. Воронка: сколько кандидатов дошло до каждого этапа. still_working: доля принятых из источника, кто ещё работает' },
   onboarding: { run: onboarding, method: 'Новички это принятые за 12 месяцев. Испытательный срок 90 дней, оценка адаптации от 1 до 5' },

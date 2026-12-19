@@ -111,7 +111,7 @@ describe('память консультанта: запись', () => {
 
   it('вопрос без ответа не запоминается', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { ai } = fakeModel(textReply('Корейское слово 안녕'))
+    const { ai } = fakeModel(textReply('Корейское слово 안녕'), textReply('Снова слово 안녕'))
     const { ask, history } = setup(ai)
     expect((await ask('Привет')).status).toBe(502)
     warn.mockRestore()
@@ -178,6 +178,7 @@ describe('память консультанта: что видит модель'
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { ai } = fakeModel(
       textReply('Вчера мы считали 411 196 ₸ в месяц.'),
+      textReply('Вчера мы считали 500 000 ₸ в месяц.'),
       textReply('Вчера мы считали 500 000 ₸ в месяц.'),
     )
     const { ask, db } = setup(ai)

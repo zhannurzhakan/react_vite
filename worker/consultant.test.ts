@@ -337,11 +337,23 @@ describe('answerProblem (защита от мусора и выдуманных 
 
   it('в запросе: выдуманное число даёт 502, а не ответ пользователю', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { ai } = fakeModel(toolCallReply({}), textReply('Текучесть по компании 14,2 %.'))
+    const { ai } = fakeModel(toolCallReply({}), textReply('Текучесть по компании 14,2 %.'), textReply('Всё равно 14,2 %.'))
     const response = await setup(ai).ask('Какая текучесть по компании?')
     warn.mockRestore()
     expect(response.status).toBe(502)
     expect(await response.text()).not.toContain('14,2')
+  })
+
+  it('отвергнутый ответ: одна повторная попытка без функций, и верный ответ проходит', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { ai, requests } = fakeModel(toolCallReply({}), textReply('Текучесть по компании 14,2 %.'), textReply('Текучесть по компании 13,2 %.'))
+    const response = await setup(ai).ask('Какая текучесть по компании?')
+    warn.mockRestore()
+    expect(response.status).toBe(200)
+    expect(await response.text()).toContain('13,2')
+    // Третий круг: функции запрещены, модель получила причину отказа.
+    expect(JSON.stringify(requests[2])).toContain('Проверка отвергла')
+    expect(requests[2].tool_choice).toBe('none')
   })
 
   it('в запросе: верное число проходит', async () => {
@@ -393,7 +405,7 @@ describe('get_time', () => {
 
   it('выдуманное время отвергается: 14:35 нет в данных', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { ai } = fakeModel(toolCallReply({}, 'get_time'), textReply('Сейчас примерно 14:35.'))
+    const { ai } = fakeModel(toolCallReply({}, 'get_time'), textReply('Сейчас примерно 14:35.'), textReply('Сейчас 14:35.'))
     const result = await consult(ai, createNodeD1(), 'Который час?', clock)
     warn.mockRestore()
     expect(result).toEqual({ kind: 'bad-answer' })
