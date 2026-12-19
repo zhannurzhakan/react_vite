@@ -8,8 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { askConsultant, fetchConsultantHistory } from '../api.ts'
-
-const EXAMPLES = ['Где самая высокая текучесть?', 'Покажи ТОиР', 'У кого текучесть выше 15 %?']
+import { TopicHints } from './TopicHints.tsx'
 
 /** Запись из истории или только что полученный ответ (id < 0, до следующей загрузки истории). */
 type Shown = ConsultantExchange & { saved?: boolean }
@@ -165,27 +164,20 @@ export function ConsultantDialog() {
                 if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !busy) void submit()
               }}
             />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-2">
-                {EXAMPLES.map((example) => (
-                  <Button
-                    key={example}
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => {
-                      setQuestion(example)
-                      void submit(example)
-                    }}
-                  >
-                    {example}
-                  </Button>
-                ))}
-              </div>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {length} / {CONSULTANT_MAX_QUESTION}
-              </span>
-            </div>
+            <span className="justify-self-end text-xs text-muted-foreground tabular-nums">
+              {length} / {CONSULTANT_MAX_QUESTION}
+            </span>
+          </div>
+
+          <div className="grid gap-2">
+            <h3 className="text-sm font-medium">Подсказки по темам</h3>
+            <TopicHints
+              disabled={busy}
+              onAsk={(text) => {
+                setQuestion(text)
+                void submit(text)
+              }}
+            />
           </div>
 
           {error && (
