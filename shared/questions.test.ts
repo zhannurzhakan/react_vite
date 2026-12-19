@@ -29,9 +29,9 @@ describe('каталог вопросов HR-аналитики', () => {
     }
   })
 
-  it('есть и отвечаемые темы, и план развития', () => {
-    expect(HR_TOPICS.filter(topicIsReady).length).toBeGreaterThanOrEqual(5)
-    expect(HR_TOPICS.filter((topic) => !topicIsReady(topic)).length).toBeGreaterThanOrEqual(5)
+  it('все темы отвечаемые: у каждой есть данные в консультанте', () => {
+    expect(HR_TOPICS.length).toBe(15)
+    expect(HR_TOPICS.every(topicIsReady)).toBe(true)
     expect(all.length).toBeGreaterThan(60)
   })
 })

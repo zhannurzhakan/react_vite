@@ -30,11 +30,11 @@ function insert(db: Awaited<ReturnType<typeof database>>, row: typeof employee, 
 }
 
 describe('схема D1', () => {
-  it('миграции создают таблицы данных и память консультанта', async () => {
+  it('миграции создают таблицы данных, демо-данные тем и память консультанта', async () => {
     const { results } = await createNodeD1()
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
       .all<{ name: string }>()
-    expect(results.map((row) => row.name)).toEqual(['consultant_messages', 'employees', 'monthly_snapshots', 'org_units'])
+    expect(results.map((row) => row.name)).toEqual(['consultant_messages', 'employee_extras', 'employees', 'hiring_funnel', 'market_pay', 'monthly_snapshots', 'org_units', 'unit_quarters'])
   })
 
   it('номер сотрудника уникален, INSERT OR IGNORE не создаёт дубль', async () => {

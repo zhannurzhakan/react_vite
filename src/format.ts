@@ -20,6 +20,9 @@ export function formatMoneyShort(value: number | null) {
   return Math.abs(value) >= 1_000_000 ? `${oneDecimal.format(value / 1_000_000)} млн ₸` : formatMoney(value)
 }
 
+/** Число с одним знаком после запятой без единицы: «7,3». */
+export const formatDecimal = (value: number | null) => (value === null ? DASH : oneDecimal.format(value))
+
 export const formatPercent = (value: number | null) => (value === null ? DASH : `${oneDecimal.format(value)} %`)
 
 export const formatRatio = (value: number | null) => (value === null ? DASH : twoDecimals.format(value))

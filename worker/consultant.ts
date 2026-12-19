@@ -1,4 +1,4 @@
-// ИИ-консультант: модель сама решает, вызвать ли функцию (find_units, pay_gap_cost, get_time или search_history). Цифры отдаёт код
+// ИИ-консультант: модель сама решает, вызвать ли функцию (find_units, pay_gap_cost, get_hr_data, pay_scenario, get_time или search_history). Цифры отдаёт код
 // (getSummary, те же, что на дашборде; стоимость выравнивания считается из них; время берётся с часов сервера),
 // модель их только пересказывает. Прошлые вопросы и ответы помнит D1 (consultant-memory.ts) и подкладывает их модели.
 // Формат запроса и ответа: https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/
@@ -12,6 +12,17 @@ import { formatMoney, formatNumber, formatPercent, formatRatio } from '../src/fo
 import type { Db } from './db.ts'
 import type { Env } from './env.ts'
 import { fail, json } from './http.ts'
+import { HR_DATA_TOPICS, hrData, type HrTopicId } from './hr-data.ts'
+import {
+  DEFAULT_STAGES,
+  MAX_INDEX_PERCENT,
+  MAX_STAGES,
+  MIN_STAGES,
+  payGapCost,
+  payScenario,
+  SCENARIO_KINDS,
+  type ScenarioArgs,
+} from './hr-scenarios.ts'
 import {
   isClientId,
   listHistory,
@@ -113,6 +124,67 @@ export const PAY_GAP_COST_TOOL = {
   },
 } as const
 
+const TOPIC_HELP = {
+  structure: 'численность по грейдам, стаж, динамика численности за год, сколько подчинённых на руководителя',
+  turnover: 'причины увольнений, доля увольнений по инициативе компании, уход в первый год, текучесть по грейдам, группа риска ухода (кто), стоимость текучести',
+  pay: 'оклады на границе вилки, оклады против рынка, изменение окладов за год, у кого оклад ближе всего к минимальной зарплате',
+  budget: 'ФОТ по подразделениям, факт против бюджета, ФОТ на одного сотрудника, прогноз ФОТ, как найм и увольнения влияют на ФОТ',
+  hiring: 'сколько приняли, время закрытия вакансии, стоимость найма, каналы найма, воронка найма, принимаем ли быстрее, чем уходят',
+  onboarding: 'уход новичков на испытательном сроке и в первые полгода, оценка адаптации, за сколько месяцев новичок выходит на норму',
+  engagement: 'eNPS, индекс вовлечённости, чего просят сотрудники по опросам, связь с текучестью',
+  absence: 'отсутствия и больничные, сверхурочные, неиспользованные отпуска',
+  learning: 'часы обучения, повышения и переводы, кто готов к повышению, окупается ли обучение',
+  diversity: 'доля женщин, женщины среди руководителей, разрыв в оплате мужчин и женщин, возраст',
+  productivity: 'выручка на сотрудника, динамика производительности, связь оценки результатов с окладом',
+  benefits: 'стоимость льгот на сотрудника, какими льготами пользуются, влияют ли льготы на удержание',
+  critical_roles: 'критичные должности и где нет преемников',
+} satisfies Record<HrTopicId, string>
+
+export const GET_HR_DATA_TOOL = {
+  type: 'function',
+  function: {
+    name: 'get_hr_data',
+    description:
+      'Возвращает готовые показатели по теме HR-аналитики по подразделениям и по компании. Вызывай всегда, когда вопрос про одну из тем, кроме основных цифр (их даёт find_units) и стоимости выравнивания (pay_gap_cost). ' +
+      `Темы (topic): ${Object.entries(TOPIC_HELP).map(([id, help]) => `${id}: ${help}`).join('; ')}. ` +
+      'Выбери одну тему, которая подходит к вопросу; unit необязателен, без него вернёт все подразделения и итог по компании. Не вызывай для приветствий',
+    parameters: {
+      type: 'object',
+      properties: {
+        topic: { type: 'string', enum: [...HR_DATA_TOPICS], description: 'Тема HR-аналитики' },
+        unit: { type: 'string', enum: [...UNIT_NAMES], description: 'Название подразделения' },
+      },
+      required: ['topic'],
+      additionalProperties: false,
+    },
+  },
+} as const
+
+export const PAY_SCENARIO_TOOL = {
+  type: 'function',
+  function: {
+    name: 'pay_scenario',
+    description:
+      'Считает сценарии по окладам. kind=index: сколько стоит поднять все оклады на percent процентов (индексация); ' +
+      'kind=stages: как растянуть выравнивание окладов до целевого compa-ratio на несколько этапов (stages от 2 до 4); ' +
+      'kind=payback: окупится ли выравнивание до целевого compa-ratio за счёт меньшей текучести. ' +
+      'Вызывай всегда, когда пользователь спрашивает про индексацию окладов на процент, про этапы выравнивания или про окупаемость выравнивания. ' +
+      'Простую стоимость выравнивания без этапов и окупаемости считает pay_gap_cost',
+    parameters: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: [...SCENARIO_KINDS], description: 'Вид сценария' },
+        unit: { type: 'string', enum: [...UNIT_NAMES], description: 'Название подразделения' },
+        percent: { type: 'number', description: `Для index: на сколько процентов поднять оклады, от 0 до ${MAX_INDEX_PERCENT} (например, 5)` },
+        target_compa_ratio: { type: 'number', description: 'Для stages и payback: целевой compa-ratio, от 0,5 до 1,5 (например, 0,9). Это не проценты' },
+        stages: { type: 'integer', description: `Для stages: число этапов, от ${MIN_STAGES} до ${MAX_STAGES} (по умолчанию ${DEFAULT_STAGES})` },
+      },
+      required: ['kind'],
+      additionalProperties: false,
+    },
+  },
+} as const
+
 export const GET_TIME_TOOL = {
   type: 'function',
   function: {
@@ -143,17 +215,20 @@ export const SEARCH_HISTORY_TOOL = {
   },
 } as const
 
-const TOOLS: ToolDefinition[] = [FIND_UNITS_TOOL, PAY_GAP_COST_TOOL, GET_TIME_TOOL]
+const TOOLS: ToolDefinition[] = [FIND_UNITS_TOOL, PAY_GAP_COST_TOOL, GET_HR_DATA_TOOL, PAY_SCENARIO_TOOL, GET_TIME_TOOL]
 
 const SYSTEM_PROMPT = [
   'Ты консультант по HR-данным вымышленной авиакомпании SAMGAU. Отвечай по-русски, коротко, обычным текстом без Markdown.',
-  'Все цифры бери только из результатов функций find_units, pay_gap_cost и get_time. Сам ничего не считай, не пересчитывай, не округляй иначе и не придумывай.',
+  'Все цифры бери только из результатов функций find_units, pay_gap_cost, get_hr_data, pay_scenario и get_time (и search_history для прежних разговоров). Сам ничего не считай, не пересчитывай, не округляй иначе и не придумывай.',
   'Значения в результате уже записаны по-русски (запятая в дробях, «11,5 %», «196 629 ₸», «0,85»). Переписывай их дословно, ничего не меняя в записи; «—» значит, что данных нет.',
   'Если функция вернула пустой список или ошибку, так и скажи: ничего не нашлось. Не подставляй другие цифры.',
   'У каждой строки есть флаги turnover_above_demo_rule и compa_below_demo_rule: true значит, что значение нарушает демо-правило, false не нарушает, null данных нет. Проблемными местами называй только строки с true.',
   'Итог по всей компании лежит в company_total и не зависит от фильтров. Для вопросов про компанию в целом бери его; не складывай и не усредняй подразделения сам.',
   `Пороги называй демо-правилами, а не нормами отрасли: текучесть выше ${formatPercent(TURNOVER_ALERT_PERCENT)} и compa-ratio ниже ${formatRatio(COMPA_WARNING_RATIO)} это учебные значения.`,
   'Стоимость выравнивания окладов бери только из pay_gap_cost и называй оценкой: оклады условно растут на один процент у всех работающих подразделения. Если подразделение уже не ниже цели, стоимость нулевая. Стоимость по нескольким подразделениям не складывай, бери total.',
+  'Для остальных тем HR-аналитики (структура и грейды, причины увольнений и группа риска, оплата против рынка, ФОТ и бюджет, найм, адаптация, вовлечённость, отсутствия, обучение, равенство, эффективность, льготы, критичные должности) вызывай get_hr_data с подходящей темой. Для индексации окладов на процент, выравнивания по этапам и окупаемости выравнивания вызывай pay_scenario. Основные цифры по подразделениям всё так же даёт find_units.',
+  'В результате get_hr_data и pay_scenario поле method объясняет, как считано: при вопросе «как посчитано» перескажи его своими словами, не меняя чисел. Сотрудников называй только по номеру (employee_no), больше о них ничего не известно.',
+  'Вопросы «влияет ли», «связано ли», «окупается ли» решай только по сравнению групп или чисел в результате функции и говори, что это сопоставление данных, а не доказанная причина.',
   'Дату и время бери только из результата функции get_time и называй с указанием пояса (UTC или Алматы). Сам время не угадывай, часовые пояса не пересчитывай и интервалы не считай.',
   'Всегда называй в ответе порог или цель, по которым считал: например, «ниже демо-правила 0,90» или «до целевого compa-ratio 0,90». Если пользователь не назвал порог или цель и ты взял значение по умолчанию, скажи об этом. Если пользователь назвал число, которое не похоже на compa-ratio (например, 90 вместо 0,9), не угадывай молча: скажи, как ты его понял, или попроси уточнить.',
   'На приветствия отвечай коротко и без функции. Если вопрос не про HR-данные подразделений, не про стоимость выравнивания окладов и не про текущее время, скажи, что отвечаешь только на них.',
@@ -233,6 +308,65 @@ export function checkSearchArguments(raw: unknown): { ok: true; args: SearchHist
   return { ok: true, args: { query: query.trim() } }
 }
 
+export interface HrDataArgs {
+  topic: HrTopicId
+  unit?: string
+}
+
+const isTopic = (value: unknown): value is HrTopicId => typeof value === 'string' && (HR_DATA_TOPICS as readonly string[]).includes(value)
+
+export function checkHrDataArguments(raw: unknown): { ok: true; args: HrDataArgs } | { ok: false; error: string } {
+  const parsed = parseArguments(raw)
+  if (!parsed.ok) return parsed
+
+  const { topic, unit } = parsed.value
+  if (!isTopic(topic)) return { ok: false, error: `topic должен быть одним из: ${HR_DATA_TOPICS.join(', ')}` }
+  const args: HrDataArgs = { topic }
+  if (unit !== undefined && unit !== null) {
+    if (!isUnitName(unit)) return { ok: false, error: `unit должен быть одним из: ${UNIT_NAMES.join(', ')}` }
+    args.unit = unit
+  }
+  return { ok: true, args }
+}
+
+export function checkScenarioArguments(raw: unknown): { ok: true; args: ScenarioArgs } | { ok: false; error: string } {
+  const parsed = parseArguments(raw)
+  if (!parsed.ok) return parsed
+
+  const { kind, unit, percent, target_compa_ratio, stages } = parsed.value
+  if (typeof kind !== 'string' || !(SCENARIO_KINDS as readonly string[]).includes(kind)) {
+    return { ok: false, error: `kind должен быть одним из: ${SCENARIO_KINDS.join(', ')}` }
+  }
+  const args: ScenarioArgs = { kind: kind as ScenarioArgs['kind'] }
+  if (unit !== undefined && unit !== null) {
+    if (!isUnitName(unit)) return { ok: false, error: `unit должен быть одним из: ${UNIT_NAMES.join(', ')}` }
+    args.unit = unit
+  }
+  if (args.kind === 'index') {
+    if (typeof percent !== 'number' || !Number.isFinite(percent) || percent <= 0 || percent > MAX_INDEX_PERCENT) {
+      return { ok: false, error: `для index нужен percent: число больше 0 и не больше ${MAX_INDEX_PERCENT} (например, 5)` }
+    }
+    args.percent = percent
+    return { ok: true, args }
+  }
+  if (target_compa_ratio !== undefined && target_compa_ratio !== null) {
+    if (typeof target_compa_ratio !== 'number' || !Number.isFinite(target_compa_ratio)) {
+      return { ok: false, error: 'target_compa_ratio должен быть числом (например, 0.9)' }
+    }
+    if (target_compa_ratio < MIN_TARGET_COMPA || target_compa_ratio > MAX_TARGET_COMPA) {
+      return { ok: false, error: `target_compa_ratio должен быть от ${MIN_TARGET_COMPA} до ${MAX_TARGET_COMPA} (например, 0.9), не в процентах` }
+    }
+    args.target_compa_ratio = target_compa_ratio
+  }
+  if (args.kind === 'stages' && stages !== undefined && stages !== null) {
+    if (typeof stages !== 'number' || !Number.isInteger(stages) || stages < MIN_STAGES || stages > MAX_STAGES) {
+      return { ok: false, error: `stages должен быть целым числом от ${MIN_STAGES} до ${MAX_STAGES}` }
+    }
+    args.stages = stages
+  }
+  return { ok: true, args }
+}
+
 export interface PayGapArgs {
   unit?: string
   target_compa_ratio?: number
@@ -306,16 +440,8 @@ export async function findUnits(db: Db, { unit, min_turnover }: FindUnitsArgs) {
   }
 }
 
-// --- pay_gap_cost: единственное место, где есть своя формула. Остальные цифры берутся из getSummary.
-// Сценарий: оклады всех работающих в подразделении растут на один и тот же процент. Compa-ratio это среднее
-// «оклад / середина вилки», при таком росте оно умножается на тот же коэффициент k, поэтому k = цель / текущий,
-// а добавка к ФОТ (он месячный) = ФОТ × (k − 1). Подразделение, которое на экране уже не ниже цели, стоит 0.
-export function payGapCost(fot: number, compaRatio: number | null, target: number) {
-  if (compaRatio === null || compaRatio <= 0) return null
-  if (Math.round(compaRatio * 100) >= Math.round(target * 100)) return { raisePercent: 0, perMonth: 0 }
-  const k = target / compaRatio
-  return { raisePercent: (k - 1) * 100, perMonth: fot * (k - 1) }
-}
+// --- pay_gap_cost: формула лежит в hr-scenarios.ts вместе с остальными сценариями; остальные цифры берутся из getSummary.
+export { payGapCost }
 
 export async function payGap(db: Db, { unit, target_compa_ratio }: PayGapArgs) {
   await ensureSeeded(db)
@@ -518,6 +644,36 @@ async function runTool(name: string, rawArguments: unknown, db: Db, now: () => D
     return { sent, entry: { name, arguments: sent, ok: true, units: found.found, error: null } satisfies ConsultantCall, content: toolContent(found) }
   }
 
+  if (name === GET_HR_DATA_TOOL.function.name) {
+    const checked = checkHrDataArguments(rawArguments)
+    if (!checked.ok) return failed(checked.error)
+    const sent = JSON.stringify(checked.args)
+    let found: Awaited<ReturnType<typeof hrData>>
+    try {
+      found = await hrData(db, checked.args.topic, checked.args.unit)
+    } catch (error) {
+      console.error(error)
+      return failed('Данные этой темы недоступны', sent)
+    }
+    if (found === null) return failed('Данных пока нет', sent)
+    return { sent, entry: { name, arguments: sent, ok: true, units: found.found, error: null } satisfies ConsultantCall, content: toolContent(found) }
+  }
+
+  if (name === PAY_SCENARIO_TOOL.function.name) {
+    const checked = checkScenarioArguments(rawArguments)
+    if (!checked.ok) return failed(checked.error)
+    const sent = JSON.stringify(checked.args)
+    let found: Awaited<ReturnType<typeof payScenario>>
+    try {
+      found = await payScenario(db, checked.args)
+    } catch (error) {
+      console.error(error)
+      return failed('Данные для сценария недоступны', sent)
+    }
+    if (found === null) return failed('Данных пока нет', sent)
+    return { sent, entry: { name, arguments: sent, ok: true, units: found.found, error: null } satisfies ConsultantCall, content: toolContent(found) }
+  }
+
   if (name === GET_TIME_TOOL.function.name) {
     // Параметров нет: нечитаемые аргументы отвергаются так же, как у find_units; лишние поля отбрасываются.
     const parsed = parseArguments(rawArguments)
@@ -543,8 +699,8 @@ async function runTool(name: string, rawArguments: unknown, db: Db, now: () => D
 
   return failed(
     memory
-      ? 'Такой функции нет. Доступны только find_units, pay_gap_cost, get_time и search_history'
-      : 'Такой функции нет. Доступны только find_units, pay_gap_cost и get_time',
+      ? 'Такой функции нет. Доступны только find_units, pay_gap_cost, get_hr_data, pay_scenario, get_time и search_history'
+      : 'Такой функции нет. Доступны только find_units, pay_gap_cost, get_hr_data, pay_scenario и get_time',
   )
 }
 
