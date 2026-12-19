@@ -1,5 +1,6 @@
 // Единственное место, где сайт обращается к серверу: только /api.
-import type { ApiError, ConsultantResponse, ReseedResponse, SummaryResponse } from '../shared/api.ts'
+import type { ApiError, ConsultantHistoryResponse, ConsultantResponse, ReseedResponse, SummaryResponse } from '../shared/api.ts'
+import { getClientId } from './clientId.ts'
 
 export class ApiRequestError extends Error {
   status: number
@@ -32,10 +33,14 @@ export const reseed = (key: string, seed?: number) =>
     body: JSON.stringify(seed === undefined ? {} : { seed }),
   })
 
+// Идентификатор браузера включает память консультанта: по нему сервер находит прежние вопросы.
 export const askConsultant = (question: string, signal?: AbortSignal) =>
   request<ConsultantResponse>('/api/consultant', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Client-Id': getClientId() },
     body: JSON.stringify({ question }),
     signal,
   })
+
+export const fetchConsultantHistory = (signal?: AbortSignal) =>
+  request<ConsultantHistoryResponse>('/api/consultant/history', { headers: { 'X-Client-Id': getClientId() }, signal })

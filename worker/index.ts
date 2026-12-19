@@ -1,6 +1,6 @@
 // Worker: читает данные из D1 и отдаёт агрегаты. Сайт ходит только в /api.
 import { reseed } from './admin.ts'
-import { handleConsultant } from './consultant.ts'
+import { handleConsultant, handleHistory } from './consultant.ts'
 import type { Env } from './env.ts'
 import { fail, json } from './http.ts'
 import { ensureSeeded } from './seed/index.ts'
@@ -52,6 +52,8 @@ export default {
           return get ? await summary(url, env) : fail(405, 'Метод не поддерживается')
         case '/api/consultant':
           return await handleConsultant(request, env)
+        case '/api/consultant/history':
+          return await handleHistory(request, env)
         case '/api/admin/reseed':
           return await reseed(request, env)
         case '/api/import':

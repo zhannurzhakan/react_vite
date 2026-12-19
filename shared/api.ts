@@ -60,6 +60,29 @@ export interface ConsultantResponse {
   answer: string
   /** Пусто, если модель не вызывала функцию. */
   calls: ConsultantCall[]
+  memory: {
+    /** false: идентификатора нет или база памяти недоступна, этот вопрос не запомнен и прошлых модель не видела. */
+    enabled: boolean
+    /** Сколько прежних вопросов было у пользователя до этого. */
+    earlier: number
+  }
+}
+
+/** Один вопрос и ответ из памяти консультанта. */
+export interface ConsultantExchange {
+  id: number
+  /** UTC, ISO 8601. */
+  createdAt: string
+  question: string
+  answer: string
+  calls: ConsultantCall[]
+}
+
+export interface ConsultantHistoryResponse {
+  /** Сколько всего обменов запомнено. */
+  total: number
+  /** Последние, от старых к новым. */
+  messages: ConsultantExchange[]
 }
 
 export interface ApiError {

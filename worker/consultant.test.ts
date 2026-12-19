@@ -169,7 +169,7 @@ describe('POST /api/consultant', () => {
     const { ai, requests } = fakeModel(textReply('Здравствуйте! Спросите про подразделения.'))
     const { ask } = setup(ai)
     const body = (await (await ask('Привет')).json()) as ConsultantResponse
-    expect(body).toEqual({ answer: 'Здравствуйте! Спросите про подразделения.', calls: [] })
+    expect(body).toEqual({ answer: 'Здравствуйте! Спросите про подразделения.', calls: [], memory: { enabled: false, earlier: 0 } })
     expect(requests).toHaveLength(1)
   })
 
@@ -379,6 +379,7 @@ describe('get_time', () => {
       response: {
         answer: 'Сейчас 16 декабря 2026 г., 14:31:07 по Алматы (UTC+5).',
         calls: [{ name: 'get_time', arguments: '{}', ok: true, units: null, error: null }],
+        memory: { enabled: false, earlier: 0 },
       },
     })
     expect(JSON.parse((toolMessages(requests[1])[0] as { content: string }).content)).toEqual({
@@ -432,7 +433,12 @@ describe('get_time', () => {
   it('через HTTP: функция выполняется на часах сервера, журнал с get_time', async () => {
     const { ai } = fakeModel(toolCallReply({}, 'get_time'), textReply('Время получено.'))
     const body = (await (await setup(ai).ask('Который час?')).json()) as ConsultantResponse
-    expect(body).toEqual({ answer: 'Время получено.', calls: [{ name: 'get_time', arguments: '{}', ok: true, units: null, error: null }] })
+    expect(body).toEqual({
+      answer: 'Время получено.',
+      calls: [{ name: 'get_time', arguments: '{}', ok: true, units: null, error: null }],
+      // Сайт не прислал идентификатор: память выключена, ничего не записано.
+      memory: { enabled: false, earlier: 0 },
+    })
   })
 })
 
