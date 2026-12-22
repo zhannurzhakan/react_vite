@@ -1,12 +1,12 @@
-// ИИ-консультант: модель сама решает, вызвать ли функцию (find_units, pay_gap_cost, get_hr_data, pay_scenario, get_time или search_history). Цифры отдаёт код
+// ИИ-консультант: модель сама решает, вызвать ли функцию (find_units, pay_gap_cost, get_hr_data, pay_scenario, prepare_raise, get_time или search_history). Цифры отдаёт код
 // (getSummary, те же, что на дашборде; стоимость выравнивания считается из них; время берётся с часов сервера),
 // модель их только пересказывает. Прошлые вопросы и ответы помнит D1 (consultant-memory.ts) и подкладывает их модели.
 // Формат запроса и ответа: https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/
 // (tools: {type:'function', function:{...}}; ответ: choices[0].message.tool_calls[].function.arguments — JSON-строка;
 // результат функции: {role:'tool', tool_call_id, content}).
-import type { ConsultantCall, ConsultantResponse, UnitMetrics } from '../shared/api.ts'
+import type { ConsultantCall, ConsultantResponse, RaiseDraft, UnitMetrics } from '../shared/api.ts'
 import { COMPA_WARNING_RATIO, compaSeverity, TURNOVER_ALERT_PERCENT, turnoverSeverity } from '../shared/rules.ts'
-import { CONSULTANT_MAX_QUESTION, UNIT_NAMES } from '../shared/types.ts'
+import { CONSULTANT_MAX_QUESTION, MAX_RAISE_PERCENT, MIN_RAISE_PERCENT, UNIT_NAMES } from '../shared/types.ts'
 // Форматирование то же, что на дашборде: запятая в дробях, «11,5 %», «196 629 ₸».
 import { formatMoney, formatNumber, formatPercent, formatRatio } from '../src/format.ts'
 import type { Db } from './db.ts'
@@ -32,6 +32,7 @@ import {
   type MemoryContext,
   type RememberedExchange,
 } from './consultant-memory.ts'
+import { checkRaise, raiseDraft, type RaiseArgs } from './raise.ts'
 import { ensureSeeded } from './seed/index.ts'
 import { getSummary } from './summary.ts'
 
@@ -185,6 +186,32 @@ export const PAY_SCENARIO_TOOL = {
   },
 } as const
 
+export const PREPARE_RAISE_TOOL = {
+  type: 'function',
+  function: {
+    name: 'prepare_raise',
+    description:
+      'Готовит черновик заявки на повышение окладов в одном подразделении на заданный процент и считает его стоимость в месяц и в год. ' +
+      'Это только черновик: функция не оформляет и не отправляет заявку, её оформляет человек кнопкой «Подтвердить» на сайте под ответом. ' +
+      `Вызывай, когда пользователь просит подготовить, составить или оформить заявку на повышение окладов и называет подразделение и целое число процентов от ${MIN_RAISE_PERCENT} до ${MAX_RAISE_PERCENT}. ` +
+      'Не вызывай, если пользователь только спрашивает, сколько стоит индексация (для этого pay_scenario), если не названо подразделение или процент, и для приветствий',
+    parameters: {
+      type: 'object',
+      properties: {
+        unit: { type: 'string', enum: [...UNIT_NAMES], description: 'Название подразделения' },
+        percent: {
+          type: 'integer',
+          minimum: MIN_RAISE_PERCENT,
+          maximum: MAX_RAISE_PERCENT,
+          description: `На сколько процентов поднять оклады, целое число от ${MIN_RAISE_PERCENT} до ${MAX_RAISE_PERCENT} (например, 10)`,
+        },
+      },
+      required: ['unit', 'percent'],
+      additionalProperties: false,
+    },
+  },
+} as const
+
 export const GET_TIME_TOOL = {
   type: 'function',
   function: {
@@ -215,11 +242,11 @@ export const SEARCH_HISTORY_TOOL = {
   },
 } as const
 
-const TOOLS: ToolDefinition[] = [FIND_UNITS_TOOL, PAY_GAP_COST_TOOL, GET_HR_DATA_TOOL, PAY_SCENARIO_TOOL, GET_TIME_TOOL]
+const TOOLS: ToolDefinition[] = [FIND_UNITS_TOOL, PAY_GAP_COST_TOOL, GET_HR_DATA_TOOL, PAY_SCENARIO_TOOL, PREPARE_RAISE_TOOL, GET_TIME_TOOL]
 
 const SYSTEM_PROMPT = [
   'Ты консультант по HR-данным вымышленной авиакомпании SAMGAU. Отвечай по-русски, коротко, обычным текстом без Markdown.',
-  'Все цифры бери только из результатов функций find_units, pay_gap_cost, get_hr_data, pay_scenario и get_time (и search_history для прежних разговоров). Сам ничего не считай, не пересчитывай, не округляй иначе и не придумывай.',
+  'Все цифры бери только из результатов функций find_units, pay_gap_cost, get_hr_data, pay_scenario, prepare_raise и get_time (и search_history для прежних разговоров). Сам ничего не считай, не пересчитывай, не округляй иначе и не придумывай.',
   'Значения в результате уже записаны по-русски (запятая в дробях, «11,5 %», «196 629 ₸», «0,85»). Переписывай их дословно, ничего не меняя в записи; «—» значит, что данных нет.',
   'Если функция вернула пустой список или ошибку, так и скажи: ничего не нашлось. Не подставляй другие цифры.',
   'У каждой строки есть флаги turnover_above_demo_rule и compa_below_demo_rule: true значит, что значение нарушает демо-правило, false не нарушает, null данных нет. Проблемными местами называй только строки с true.',
@@ -229,10 +256,11 @@ const SYSTEM_PROMPT = [
   'Для остальных тем HR-аналитики (структура и грейды, причины увольнений и группа риска, оплата против рынка, ФОТ и бюджет, найм, адаптация, вовлечённость, отсутствия, обучение, равенство, эффективность, льготы, критичные должности) вызывай get_hr_data с подходящей темой. Для индексации окладов на процент, выравнивания по этапам и окупаемости выравнивания вызывай pay_scenario. Основные цифры по подразделениям всё так же даёт find_units.',
   'В результате get_hr_data и pay_scenario поле method объясняет, как считано: при вопросе «как посчитано» перескажи его своими словами, не меняя чисел. Сотрудников называй только по номеру (employee_no), больше о них ничего не известно.',
   'Вопросы «влияет ли», «связано ли», «окупается ли» решай только по сравнению групп или чисел в результате функции и говори, что это сопоставление данных, а не доказанная причина.',
+  `Функция prepare_raise только готовит черновик заявки на повышение окладов (подразделение и целое число процентов от ${MIN_RAISE_PERCENT} до ${MAX_RAISE_PERCENT}); оформить заявку ты не можешь, это делает человек кнопкой «Подтвердить» под твоим ответом. Никогда не говори, что заявка оформлена, принята, отправлена или зарегистрирована: говори, что черновик подготовлен и ждёт подтверждения. Если пользователь не назвал подразделение или процент, спроси их, а не угадывай. Сумму в prepare_raise не передавай, её считает код.`,
   'Дату и время бери только из результата функции get_time и называй с указанием пояса (UTC или Алматы). Сам время не угадывай, часовые пояса не пересчитывай и интервалы не считай.',
   'Всегда называй в ответе порог или цель, по которым считал: например, «ниже демо-правила 0,90» или «до целевого compa-ratio 0,90». Если пользователь не назвал порог или цель и ты взял значение по умолчанию, скажи об этом. Если пользователь назвал число, которое не похоже на compa-ratio (например, 90 вместо 0,9), не угадывай молча: скажи, как ты его понял, или попроси уточнить.',
   'Вопросы «с чего начать», «что важнее», «какие риски», «куда смотреть в первую очередь» тоже твои: возьми find_units и, если нужно, get_hr_data (turnover, critical_roles, budget), назови проблемные места по демо-правилам, группу риска ухода и критичные должности без преемника и предложи порядок действий с причиной.',
-  'На приветствия отвечай коротко и без функции. Если вопрос не про HR-аналитику (численность, текучесть, оплата, ФОТ, найм, адаптация, вовлечённость, отсутствия, обучение, равенство, эффективность, льготы, критичные должности), не про сценарии по окладам, не про прежние разговоры и не про текущее время, скажи, что отвечаешь только на них.',
+  'На приветствия отвечай коротко и без функции. Если вопрос не про HR-аналитику (численность, текучесть, оплата, ФОТ, найм, адаптация, вовлечённость, отсутствия, обучение, равенство, эффективность, льготы, критичные должности), не про сценарии по окладам и заявки на повышение окладов, не про прежние разговоры и не про текущее время, скажи, что отвечаешь только на них.',
 ].join('\n')
 
 // Добавляется к системному сообщению, только если у пользователя уже есть история.
@@ -367,6 +395,13 @@ export function checkScenarioArguments(raw: unknown): { ok: true; args: Scenario
     args.stages = stages
   }
   return { ok: true, args }
+}
+
+export function checkRaiseArguments(raw: unknown): { ok: true; args: RaiseArgs } | { ok: false; error: string } {
+  const parsed = parseArguments(raw)
+  if (!parsed.ok) return parsed
+  // Только unit и percent. Всё остальное (например, «сумма», которую модель решила передать) отбрасывается.
+  return checkRaise(parsed.value.unit, parsed.value.percent)
 }
 
 export interface PayGapArgs {
@@ -556,6 +591,17 @@ const showFound = (items: RememberedExchange[]) => ({
   matches: items.map((item) => ({ asked_at: formatWhen(item.createdAt), question: item.question, answer: clip(item.answer, SEARCH_ANSWER_CHARS) })),
 })
 
+/** Черновик для модели: готовые строки и прямое напоминание, что заявка не оформлена. */
+const showDraft = (draft: RaiseDraft) => ({
+  status: 'ЧЕРНОВИК. Заявка не оформлена и не отправлена: её оформляет человек кнопкой «Подтвердить» на сайте под ответом',
+  unit: draft.unit,
+  raise_percent: formatPercent(draft.percent),
+  payroll_per_month: formatMoney(draft.payrollPerMonth),
+  cost_per_month: formatMoney(draft.costPerMonth),
+  cost_per_year: formatMoney(draft.costPerYear),
+  method: 'Оценка: оклады всех работающих подразделения растут на один и тот же процент. Не бюджет и не прогноз',
+})
+
 // --- Разбор ответа модели.
 interface RawToolCall {
   id: string
@@ -603,9 +649,25 @@ const normalize = (text: string) => text.replace(/(?<=\d)[\s\u00a0\u202f](?=\d{3
 const numbersIn = (text: string) =>
   (normalize(text).match(NUMBER) ?? []).map((written) => ({ written, value: Number(written.replace(',', '.')) }))
 
+// Слова о том, что заявка уже оформлена. Модель может только готовить черновик, поэтому такой ответ неверен.
+// «Заявка пока не оформлена» не трогаем: перед словом стоит «не».
+const SUBMITTED_WORDS =
+  /(?<!\p{L})(?:оформлен[аоы]?|оформил[аи]?|принят[аоы]?|принял[аи]?|отправлен[аоы]?|отправил[аи]?|зарегистрирован[аоы]?|подан[аоы]?|подал[аи]?)(?!\p{L})/giu
+const NEGATION_BEFORE = /(?<!\p{L})не\s+(?:\p{L}+\s+)?$/iu
+
+/** Первое слово, по которому видно, что модель называет заявку оформленной; null, если такого нет. */
+export function claimsSubmitted(answer: string): string | null {
+  for (const match of answer.matchAll(SUBMITTED_WORDS)) {
+    if (!NEGATION_BEFORE.test(answer.slice(Math.max(0, match.index - 40), match.index))) return match[0]
+  }
+  return null
+}
+
 /** Почему ответ нельзя показывать; null, если с ним всё в порядке. */
 export function answerProblem(answer: string, sources: string[]): string | null {
   if (/<\|/.test(answer) || FOREIGN_SCRIPT.test(answer)) return 'служебные токены или чужие письменности'
+  const claimed = claimsSubmitted(answer)
+  if (claimed) return `слово «${claimed}»: заявку не оформляет консультант, он только готовит черновик, оформляет человек кнопкой «Подтвердить»`
   // Сравниваем значения, а не запись: «20 %» в ответе подходит к «20,0 %» в данных, но 13 не берётся из 13,2.
   const known = new Set(numbersIn(sources.join('\n')).map(({ value }) => value))
   const unknown = numbersIn(answer).find(({ value }) => !known.has(value))
@@ -620,9 +682,17 @@ export type ConsultResult =
 
 const toolContent = (value: unknown) => JSON.stringify(value)
 
+interface ToolRun {
+  sent: string
+  entry: ConsultantCall
+  content: string
+  /** Черновик заявки, если это был успешный prepare_raise: сайт покажет под ответом карточку. */
+  draft?: RaiseDraft
+}
+
 /** Выполняет одну функцию, о которой попросила модель. `sent` это аргументы, которые вернутся модели: только проверенные, иначе {}. */
-async function runTool(name: string, rawArguments: unknown, db: Db, now: () => Date, memory?: ConsultMemory) {
-  const failed = (error: string, sent = '{}') => ({
+async function runTool(name: string, rawArguments: unknown, db: Db, now: () => Date, memory?: ConsultMemory): Promise<ToolRun> {
+  const failed = (error: string, sent = '{}'): ToolRun => ({
     sent,
     entry: { name: name.slice(0, 60), arguments: sent, ok: false, units: null, error } satisfies ConsultantCall,
     content: toolContent({ error }),
@@ -676,6 +746,27 @@ async function runTool(name: string, rawArguments: unknown, db: Db, now: () => D
     return { sent, entry: { name, arguments: sent, ok: true, units: found.found, error: null } satisfies ConsultantCall, content: toolContent(found) }
   }
 
+  if (name === PREPARE_RAISE_TOOL.function.name) {
+    const checked = checkRaiseArguments(rawArguments)
+    if (!checked.ok) return failed(checked.error)
+    const sent = JSON.stringify(checked.args)
+    let draft: RaiseDraft | null
+    try {
+      draft = await raiseDraft(db, checked.args)
+    } catch (error) {
+      console.error(error)
+      return failed('Данные для заявки недоступны', sent)
+    }
+    if (draft === null) return failed('Данных пока нет', sent)
+    // units: null (подразделений в списке нет), сайт подпишет журнал по имени функции.
+    return {
+      sent,
+      entry: { name, arguments: sent, ok: true, units: null, error: null },
+      content: toolContent(showDraft(draft)),
+      draft,
+    }
+  }
+
   if (name === GET_TIME_TOOL.function.name) {
     // Параметров нет: нечитаемые аргументы отвергаются так же, как у find_units; лишние поля отбрасываются.
     const parsed = parseArguments(rawArguments)
@@ -701,8 +792,8 @@ async function runTool(name: string, rawArguments: unknown, db: Db, now: () => D
 
   return failed(
     memory
-      ? 'Такой функции нет. Доступны только find_units, pay_gap_cost, get_hr_data, pay_scenario, get_time и search_history'
-      : 'Такой функции нет. Доступны только find_units, pay_gap_cost, get_hr_data, pay_scenario и get_time',
+      ? 'Такой функции нет. Доступны только find_units, pay_gap_cost, get_hr_data, pay_scenario, prepare_raise, get_time и search_history'
+      : 'Такой функции нет. Доступны только find_units, pay_gap_cost, get_hr_data, pay_scenario, prepare_raise и get_time',
   )
 }
 
@@ -725,6 +816,7 @@ export async function consult(
     { role: 'user', content: question },
   ]
   const calls: ConsultantCall[] = []
+  const drafts: RaiseDraft[] = []
 
   // Если проверка отвергла ответ, модели даётся одна повторная попытка уже без функций (+1 круг).
   let maxSteps = MAX_STEPS
@@ -766,6 +858,8 @@ export async function consult(
       // Допустимые числа: те, что вернула функция, те, что назвал сам пользователь, и те, что стоят в памяти.
       const problem = answerProblem(answer, [
         question,
+        // Границы процента заявки известны всем (они в описании функции), модель вправе назвать их, когда просит уточнить.
+        `Процент заявки: целое число от ${MIN_RAISE_PERCENT} до ${MAX_RAISE_PERCENT}`,
         ...(remembered?.sources ?? []),
         ...messages.flatMap((m) => (m.role === 'tool' ? [m.content] : [])),
       ])
@@ -784,7 +878,12 @@ export async function consult(
         )
         continue
       }
-      return { kind: 'ok', response: { answer, calls, memory: { enabled: remembered !== null, earlier: memory?.total ?? 0 } } }
+      // Один и тот же черновик (подразделение и процент) показываем один раз.
+      const shown = drafts.filter((draft, index) => drafts.findLastIndex((other) => other.unit === draft.unit && other.percent === draft.percent) === index)
+      return {
+        kind: 'ok',
+        response: { answer, calls, ...(shown.length > 0 ? { drafts: shown } : {}), memory: { enabled: remembered !== null, earlier: memory?.total ?? 0 } },
+      }
     }
 
     // Сначала проверяем и выполняем, потом возвращаем модели ровно то, что выполнено:
@@ -793,9 +892,10 @@ export async function consult(
     const results: ChatMessage[] = []
     for (const call of requested) {
       const name = typeof call.name === 'string' ? call.name : ''
-      const { sent, entry, content } = await runTool(name, call.arguments, db, now, remembered?.memory)
+      const { sent, entry, content, draft } = await runTool(name, call.arguments, db, now, remembered?.memory)
       echoed.push({ id: call.id, type: 'function', function: { name, arguments: sent } })
       calls.push(entry)
+      if (draft) drafts.push(draft)
       results.push({ role: 'tool', tool_call_id: call.id, content })
     }
 

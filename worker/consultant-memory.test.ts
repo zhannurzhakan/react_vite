@@ -171,7 +171,7 @@ describe('память консультанта: что видит модель'
     expect(messages[3]).toEqual({ role: 'user', content: 'А как у них с окладами?' })
     expect(systemText(requests[0])).toContain('ПАМЯТЬ')
     expect(systemText(requests[0])).toContain('Сегодня')
-    expect(tools.map((tool) => tool.function.name)).toEqual(['find_units', 'pay_gap_cost', 'get_hr_data', 'pay_scenario', 'get_time', 'search_history'])
+    expect(tools.map((tool) => tool.function.name)).toEqual(['find_units', 'pay_gap_cost', 'get_hr_data', 'pay_scenario', 'prepare_raise', 'get_time', 'search_history'])
   })
 
   it('прежние цифры можно называть, а новые выдуманные отвергаются', async () => {

@@ -39,6 +39,14 @@ export function payGapCost(fot: number, compaRatio: number | null, target: numbe
 
 const money = (value: number | null) => formatMoney(round(value))
 
+/**
+ * Стоимость повышения всех окладов на один и тот же процент (pay_scenario kind=index и заявка prepare_raise):
+ * добавка к месячному ФОТ и к годовому. Единственное место этой формулы.
+ */
+export function indexCost(fot: number, percent: number) {
+  return { perMonth: (fot * percent) / 100, perYear: (fot * percent * 12) / 100 }
+}
+
 export async function payScenario(db: Db, args: ScenarioArgs) {
   // Сначала данные, потом чтение: на пустой базе параллельный getSummary увидел бы пустоту.
   await ensureSeeded(db)
@@ -53,11 +61,11 @@ export async function payScenario(db: Db, args: ScenarioArgs) {
     const units = rows.map((row) => ({
       name: row.name,
       payroll_per_month: money(row.fot),
-      cost_per_month: money((row.fot * percent) / 100),
-      cost_per_year: money((row.fot * percent * 12) / 100),
+      cost_per_month: money(indexCost(row.fot, percent).perMonth),
+      cost_per_year: money(indexCost(row.fot, percent).perYear),
       average_salary_after: money(row.averageSalary === null ? null : row.averageSalary * (1 + percent / 100)),
     }))
-    const perMonth = rows.reduce((total, row) => total + (row.fot * percent) / 100, 0)
+    const perMonth = rows.reduce((total, row) => total + indexCost(row.fot, percent).perMonth, 0)
     return {
       kind: 'index',
       period: { as_of },
