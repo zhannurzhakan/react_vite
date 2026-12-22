@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bot } from 'lucide-react'
-import type { ConsultantCall, ConsultantExchange } from '../../shared/api.ts'
+import type { ConsultantCall, ConsultantExchange, RaiseDraft } from '../../shared/api.ts'
 import { CONSULTANT_MAX_QUESTION } from '../../shared/types.ts'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -8,10 +8,11 @@ import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { askConsultant, fetchConsultantHistory } from '../api.ts'
+import { RaiseDraftCard } from './RaiseDraftCard.tsx'
 import { TopicHints } from './TopicHints.tsx'
 
 /** Запись из истории или только что полученный ответ (id < 0, до следующей загрузки истории). */
-type Shown = ConsultantExchange & { saved?: boolean }
+type Shown = ConsultantExchange & { saved?: boolean; drafts?: RaiseDraft[] }
 
 const formatWhen = (iso: string) =>
   new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -19,6 +20,7 @@ const formatWhen = (iso: string) =>
 /** Что вернула функция, одной строкой. */
 function callResult(call: ConsultantCall) {
   if (call.name === 'search_history') return `найдено прежних записей: ${call.units}`
+  if (call.name === 'prepare_raise') return 'вернул черновик заявки'
   return call.units === null ? 'вернул время' : `вернул подразделений: ${call.units}`
 }
 
@@ -112,6 +114,7 @@ export function ConsultantDialog() {
           answer: response.answer,
           calls: response.calls,
           saved: response.memory.enabled,
+          drafts: response.drafts,
         }
         setExchanges((current) => [...current, entry])
         setNotRemembered(!response.memory.enabled)
@@ -212,6 +215,9 @@ export function ConsultantDialog() {
                         <span className="font-medium">{item.question}</span>
                       </p>
                       <p className="text-sm whitespace-pre-wrap">{item.answer}</p>
+                      {item.drafts?.map((draft, index) => (
+                        <RaiseDraftCard key={index} draft={draft} />
+                      ))}
                       <details className="text-sm">
                         <summary className="cursor-pointer text-xs text-muted-foreground">Журнал вызовов</summary>
                         {item.calls.length === 0 ? (

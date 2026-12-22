@@ -1,5 +1,13 @@
 // Единственное место, где сайт обращается к серверу: только /api.
-import type { ApiError, ConsultantHistoryResponse, ConsultantResponse, ReseedResponse, SummaryResponse } from '../shared/api.ts'
+import type {
+  ApiError,
+  ConsultantHistoryResponse,
+  ConsultantResponse,
+  RaiseDraft,
+  RaiseRequestResponse,
+  ReseedResponse,
+  SummaryResponse,
+} from '../shared/api.ts'
 import { getClientId } from './clientId.ts'
 
 export class ApiRequestError extends Error {
@@ -39,6 +47,15 @@ export const askConsultant = (question: string, signal?: AbortSignal) =>
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Client-Id': getClientId() },
     body: JSON.stringify({ question }),
+    signal,
+  })
+
+/** «Подтвердить»: уходят только подразделение и процент. Сумму сервер считает заново и из запроса не берёт. */
+export const confirmRaise = ({ unit, percent }: Pick<RaiseDraft, 'unit' | 'percent'>, signal?: AbortSignal) =>
+  request<RaiseRequestResponse>('/api/raise-requests', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ unit, percent }),
     signal,
   })
 
