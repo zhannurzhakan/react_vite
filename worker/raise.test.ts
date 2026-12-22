@@ -16,7 +16,8 @@ import {
 import type { Db } from './db.ts'
 import { indexCost, payScenario } from './hr-scenarios.ts'
 import worker, { type Env } from './index.ts'
-import { checkRaise, raiseDraft } from './raise.ts'
+import { checkRaise, raiseDraft, raiseRefusal } from './raise.ts'
+import { ensureSeeded } from './seed/index.ts'
 
 function fakeModel(...replies: unknown[]) {
   const requests: ChatRequest[] = []
@@ -79,14 +80,13 @@ async function unitFot(env: Env, unit: string) {
 }
 
 describe('описание prepare_raise', () => {
-  it('сказано, что делает, когда вызывать, когда нет и что это только черновик; суммы среди параметров нет', () => {
+  it('дословно авторское (ДЗ 17); суммы среди параметров нет', () => {
     const { description, parameters } = PREPARE_RAISE_TOOL.function
     expect(PREPARE_RAISE_TOOL.function.name).toBe('prepare_raise')
-    expect(description).toContain('Готовит черновик заявки на повышение окладов')
-    expect(description).toContain('Это только черновик')
-    expect(description).toContain('не оформляет и не отправляет')
-    expect(description).toContain('Вызывай, когда')
-    expect(description).toContain('Не вызывай')
+    expect(description).toBe(
+      'Готовит черновик заявки на повышение окладов. Позволяет избежать овербюджета: ограничивает повышение до 5 % там, где compa-ratio 1 и выше. ' +
+        'Вызывай, когда пользователь просит подготовить заявку и называет подразделение и процент. Во всех остальных случаях не вызывай. Подтверждает только пользователь.',
+    )
     // Параметры только подразделение и процент: сумму модель передать не может.
     expect(Object.keys(parameters.properties)).toEqual(['unit', 'percent'])
     expect(parameters.required).toEqual(['unit', 'percent'])
@@ -285,13 +285,13 @@ describe('POST /api/raise-requests (кнопка «Подтвердить»)', (
     const body = (await response.json()) as RaiseRequestResponse
     expect(body).toMatchObject({ ok: true, demo: true })
     expect(body.number).toMatch(/^RZ-\d{6}$/)
-    expect(body.draft).toEqual(await raiseDraft(db, { unit: 'ТОиР', percent: 10 }))
+    expect({ ok: true, draft: body.draft }).toEqual(await raiseDraft(db, { unit: 'ТОиР', percent: 10 }))
   })
 
   it('сумма в подтверждении совпадает с суммой черновика, который показывал консультант', async () => {
-    const { ai } = fakeModel(toolCallReply({ unit: 'Наземная служба', percent: 12 }), textReply('Черновик готов.'))
+    const { ai } = fakeModel(toolCallReply({ unit: 'ТОиР', percent: 12 }), textReply('Черновик готов.'))
     const { ask, confirm } = setup(ai)
-    const asked = (await (await ask('Заявка: Наземная служба, 12 %')).json()) as ConsultantResponse
+    const asked = (await (await ask('Заявка: ТОиР, 12 %')).json()) as ConsultantResponse
     const draft = asked.drafts![0]
     const confirmed = (await (await confirm({ unit: draft.unit, percent: draft.percent })).json()) as RaiseRequestResponse
     expect(confirmed.draft).toEqual(draft)
@@ -365,5 +365,114 @@ describe('POST /api/raise-requests (кнопка «Подтвердить»)', (
     const names = requests[0].tools.map((tool) => tool.function.name)
     expect(names).toContain('prepare_raise')
     expect(names.filter((name) => /confirm|submit|approve|create_raise/i.test(name))).toEqual([])
+  })
+})
+
+/** Делает compa-ratio подразделения ровно salary / 100 000: всем один оклад и одна середина вилки. */
+async function setCompa(db: Db, unit: string, salary: number) {
+  await ensureSeeded(db)
+  await db
+    .prepare('UPDATE employees SET salary = ?, salary_min = 50000, salary_mid = 100000, salary_max = 150000 WHERE unit_id = (SELECT id FROM org_units WHERE name = ?)')
+    .bind(salary, unit)
+    .run()
+}
+
+describe('ДЗ 17: где compa-ratio 1,00 и выше, повышение в заявке не больше 5 %', () => {
+  const UNIT = 'Коммерция'
+
+  it.each([
+    ['0,99', 99_000, 5, true],
+    ['0,99', 99_000, 6, true],
+    ['1,00', 100_000, 5, true],
+    ['1,00', 100_000, 6, false],
+    ['1,01', 101_000, 5, true],
+    ['1,01', 101_000, 6, false],
+    ['0,99 (0,994 на экране 0,99)', 99_400, 6, true],
+    ['1,00 (0,995 на экране 1,00)', 99_500, 6, false],
+  ])('compa %s: оклад %i, +%i %% — проверка при черновике и при «Подтвердить»', async (_, salary, percent, passes) => {
+    const { ai, requests } = fakeModel(toolCallReply({ unit: UNIT, percent }), textReply('Готово.'))
+    const { db, ask, confirm } = setup(ai)
+    await setCompa(db, UNIT, salary)
+
+    const body = (await (await ask(`Подготовь заявку: ${UNIT}, ${percent} %`)).json()) as ConsultantResponse
+    const response = await confirm({ unit: UNIT, percent })
+
+    if (passes) {
+      expect(body.drafts).toHaveLength(1)
+      expect(body.calls[0]).toMatchObject({ ok: true })
+      expect(response.status).toBe(200)
+    } else {
+      expect(body).not.toHaveProperty('drafts')
+      expect(body.calls).toEqual([
+        { name: 'prepare_raise', arguments: JSON.stringify({ unit: UNIT, percent }), ok: false, units: null, error: expect.stringContaining('compa-ratio') },
+      ])
+      // Модель получает причину словами и числами.
+      expect(lastToolContent(requests[1]).error).toContain('не больше 5 %')
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({ error: expect.stringContaining('не больше 5 %') })
+    }
+  })
+
+  it('прежняя граница 1–20 % осталась: при compa ниже 1 проходит 20, но не 21 и не 0', async () => {
+    const { db, confirm } = setup()
+    await setCompa(db, UNIT, 99_000)
+    expect((await confirm({ unit: UNIT, percent: 20 })).status).toBe(200)
+    expect((await confirm({ unit: UNIT, percent: 21 })).status).toBe(400)
+    expect((await confirm({ unit: UNIT, percent: 0 })).status).toBe(400)
+  })
+
+  it('обход прямым запросом подтверждения: подделанные compa, суммы и черновик не помогают, номера нет', async () => {
+    const { db, confirm } = setup()
+    await setCompa(db, UNIT, 100_000)
+    const response = await confirm({
+      unit: UNIT,
+      percent: 6,
+      compaRatio: 0.5,
+      compa_ratio: '0,50',
+      costPerMonth: 1,
+      approved: true,
+      draft: { unit: UNIT, percent: 6, compaRatio: 0.5 },
+    })
+    expect(response.status).toBe(400)
+    const body = (await response.json()) as Record<string, unknown>
+    expect(body).toEqual({ error: expect.stringContaining('compa-ratio подразделения «Коммерция» 1,00') })
+    expect(body).not.toHaveProperty('number')
+  })
+
+  it('данные изменились после черновика: «Подтвердить» проверяет правило заново и отказывает', async () => {
+    const { ai } = fakeModel(toolCallReply({ unit: UNIT, percent: 6 }), textReply('Черновик готов.'))
+    const { db, ask, confirm } = setup(ai)
+    await setCompa(db, UNIT, 99_000)
+    const body = (await (await ask('Подготовь заявку: Коммерция, 6 %')).json()) as ConsultantResponse
+    expect(body.drafts).toHaveLength(1)
+
+    await setCompa(db, UNIT, 100_000)
+    expect((await confirm({ unit: UNIT, percent: 6 })).status).toBe(400)
+  })
+
+  it('на демо-данных: Бэк-офис (1,00) только до 5 %, Коммерция (0,99) пропускает 6 %', async () => {
+    const { confirm } = setup()
+    expect((await confirm({ unit: 'Бэк-офис', percent: 6 })).status).toBe(400)
+    expect((await confirm({ unit: 'Бэк-офис', percent: 5 })).status).toBe(200)
+    expect((await confirm({ unit: 'Коммерция', percent: 6 })).status).toBe(200)
+  })
+
+  it('отказ с причиной проходит проверку ответа, причину модель может назвать', async () => {
+    const answer = 'Заявка не проходит: compa-ratio 1,00, а при 1,00 и выше можно не больше 5 %.'
+    const { ai } = fakeModel(toolCallReply({ unit: UNIT, percent: 6 }), textReply(answer))
+    const { db, ask } = setup(ai)
+    await setCompa(db, UNIT, 100_000)
+    const response = await ask('Подготовь заявку: Коммерция, 6 %')
+    expect(response.status).toBe(200)
+    expect(((await response.json()) as ConsultantResponse).answer).toBe(answer)
+  })
+
+  it('без compa-ratio («—») ограничение не применяется; системный промпт велит не решать самой', async () => {
+    expect(raiseRefusal('ТОиР', 20, null)).toBeNull()
+    const { ai, requests } = fakeModel(textReply('Привет'))
+    await setup(ai).ask('Привет')
+    const prompt = requests[0].messages[0].content as string
+    expect(prompt).toContain('сам не решай')
+    expect(prompt).toContain('назови причину из её ошибки')
   })
 })

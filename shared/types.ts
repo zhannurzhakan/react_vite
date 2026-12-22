@@ -44,6 +44,9 @@ export const UNIT_NAMES = ['Бортпроводники', 'Наземная с�
 /** Заявка на повышение окладов (функция prepare_raise): на сколько процентов можно поднять, целое число. */
 export const MIN_RAISE_PERCENT = 1
 export const MAX_RAISE_PERCENT = 20
+/** ДЗ 17: где compa-ratio подразделения (как на дашборде, 2 знака) не ниже этого, повышение в заявке ограничено. */
+export const RAISE_CAP_COMPA = 1
+export const RAISE_CAP_PERCENT = 5
 
 /** Самый длинный вопрос консультанту, в символах. */
 export const CONSULTANT_MAX_QUESTION = 500

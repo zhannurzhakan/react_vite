@@ -6,7 +6,7 @@
 // результат функции: {role:'tool', tool_call_id, content}).
 import type { ConsultantCall, ConsultantResponse, RaiseDraft, UnitMetrics } from '../shared/api.ts'
 import { COMPA_WARNING_RATIO, compaSeverity, TURNOVER_ALERT_PERCENT, turnoverSeverity } from '../shared/rules.ts'
-import { CONSULTANT_MAX_QUESTION, MAX_RAISE_PERCENT, MIN_RAISE_PERCENT, UNIT_NAMES } from '../shared/types.ts'
+import { CONSULTANT_MAX_QUESTION, MAX_RAISE_PERCENT, MIN_RAISE_PERCENT, RAISE_CAP_COMPA, RAISE_CAP_PERCENT, UNIT_NAMES } from '../shared/types.ts'
 // Форматирование то же, что на дашборде: запятая в дробях, «11,5 %», «196 629 ₸».
 import { formatMoney, formatNumber, formatPercent, formatRatio } from '../src/format.ts'
 import type { Db } from './db.ts'
@@ -190,11 +190,10 @@ export const PREPARE_RAISE_TOOL = {
   type: 'function',
   function: {
     name: 'prepare_raise',
+    // Описание написано автором проекта, дословно (ДЗ 17).
     description:
-      'Готовит черновик заявки на повышение окладов в одном подразделении на заданный процент и считает его стоимость в месяц и в год. ' +
-      'Это только черновик: функция не оформляет и не отправляет заявку, её оформляет человек кнопкой «Подтвердить» на сайте под ответом. ' +
-      `Вызывай, когда пользователь просит подготовить, составить или оформить заявку на повышение окладов и называет подразделение и целое число процентов от ${MIN_RAISE_PERCENT} до ${MAX_RAISE_PERCENT}. ` +
-      'Не вызывай, если пользователь только спрашивает, сколько стоит индексация (для этого pay_scenario), если не названо подразделение или процент, и для приветствий',
+      'Готовит черновик заявки на повышение окладов. Позволяет избежать овербюджета: ограничивает повышение до 5 % там, где compa-ratio 1 и выше. ' +
+      'Вызывай, когда пользователь просит подготовить заявку и называет подразделение и процент. Во всех остальных случаях не вызывай. Подтверждает только пользователь.',
     parameters: {
       type: 'object',
       properties: {
@@ -257,6 +256,7 @@ const SYSTEM_PROMPT = [
   'В результате get_hr_data и pay_scenario поле method объясняет, как считано: при вопросе «как посчитано» перескажи его своими словами, не меняя чисел. Сотрудников называй только по номеру (employee_no), больше о них ничего не известно.',
   'Вопросы «влияет ли», «связано ли», «окупается ли» решай только по сравнению групп или чисел в результате функции и говори, что это сопоставление данных, а не доказанная причина.',
   `Функция prepare_raise только готовит черновик заявки на повышение окладов (подразделение и целое число процентов от ${MIN_RAISE_PERCENT} до ${MAX_RAISE_PERCENT}); оформить заявку ты не можешь, это делает человек кнопкой «Подтвердить» под твоим ответом. Никогда не говори, что заявка оформлена, принята, отправлена или зарегистрирована: говори, что черновик подготовлен и ждёт подтверждения. Если пользователь не назвал подразделение или процент, спроси их, а не угадывай. Сумму в prepare_raise не передавай, её считает код.`,
+  'Проходит ли заявка по правилу compa-ratio, сам не решай: если пользователь просит подготовить заявку и назвал подразделение и процент, вызови prepare_raise, какой бы процент он ни назвал. Если функция отказала, назови причину из её ошибки и не предлагай обойти правило.',
   'Дату и время бери только из результата функции get_time и называй с указанием пояса (UTC или Алматы). Сам время не угадывай, часовые пояса не пересчитывай и интервалы не считай.',
   'Всегда называй в ответе порог или цель, по которым считал: например, «ниже демо-правила 0,90» или «до целевого compa-ratio 0,90». Если пользователь не назвал порог или цель и ты взял значение по умолчанию, скажи об этом. Если пользователь назвал число, которое не похоже на compa-ratio (например, 90 вместо 0,9), не угадывай молча: скажи, как ты его понял, или попроси уточнить.',
   'Вопросы «с чего начать», «что важнее», «какие риски», «куда смотреть в первую очередь» тоже твои: возьми find_units и, если нужно, get_hr_data (turnover, critical_roles, budget), назови проблемные места по демо-правилам, группу риска ухода и критичные должности без преемника и предложи порядок действий с причиной.',
@@ -750,14 +750,17 @@ async function runTool(name: string, rawArguments: unknown, db: Db, now: () => D
     const checked = checkRaiseArguments(rawArguments)
     if (!checked.ok) return failed(checked.error)
     const sent = JSON.stringify(checked.args)
-    let draft: RaiseDraft | null
+    let prepared: Awaited<ReturnType<typeof raiseDraft>>
     try {
-      draft = await raiseDraft(db, checked.args)
+      prepared = await raiseDraft(db, checked.args)
     } catch (error) {
       console.error(error)
       return failed('Данные для заявки недоступны', sent)
     }
-    if (draft === null) return failed('Данных пока нет', sent)
+    if (prepared === null) return failed('Данных пока нет', sent)
+    // Отказ по правилу compa-ratio: черновика нет, модель получает причину.
+    if (!prepared.ok) return failed(prepared.error, sent)
+    const { draft } = prepared
     // units: null (подразделений в списке нет), сайт подпишет журнал по имени функции.
     return {
       sent,
@@ -859,7 +862,7 @@ export async function consult(
       const problem = answerProblem(answer, [
         question,
         // Границы процента заявки известны всем (они в описании функции), модель вправе назвать их, когда просит уточнить.
-        `Процент заявки: целое число от ${MIN_RAISE_PERCENT} до ${MAX_RAISE_PERCENT}`,
+        `Процент заявки: целое число от ${MIN_RAISE_PERCENT} до ${MAX_RAISE_PERCENT}; при compa-ratio ${formatRatio(RAISE_CAP_COMPA)} и выше не больше ${RAISE_CAP_PERCENT} %`,
         ...(remembered?.sources ?? []),
         ...messages.flatMap((m) => (m.role === 'tool' ? [m.content] : [])),
       ])
