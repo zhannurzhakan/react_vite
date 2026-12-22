@@ -592,10 +592,11 @@ const showFound = (items: RememberedExchange[]) => ({
 })
 
 /** Черновик для модели: готовые строки и прямое напоминание, что заявка не оформлена. */
-const showDraft = (draft: RaiseDraft) => ({
+const showDraft = (draft: RaiseDraft, compaRatio: number | null) => ({
   status: 'ЧЕРНОВИК. Заявка не оформлена и не отправлена: её оформляет человек кнопкой «Подтвердить» на сайте под ответом',
   unit: draft.unit,
   raise_percent: formatPercent(draft.percent),
+  compa_ratio: formatRatio(compaRatio),
   payroll_per_month: formatMoney(draft.payrollPerMonth),
   cost_per_month: formatMoney(draft.costPerMonth),
   cost_per_year: formatMoney(draft.costPerYear),
@@ -682,12 +683,17 @@ export type ConsultResult =
 
 const toolContent = (value: unknown) => JSON.stringify(value)
 
+/** Ответ вместо текста модели, когда черновик готов, а текст отвергнут или не получен. */
+export const DRAFT_READY_ANSWER = 'Черновик подготовлен и ждёт вашего подтверждения. Цифры в карточке ниже.'
+
 interface ToolRun {
   sent: string
   entry: ConsultantCall
   content: string
   /** Черновик заявки, если это был успешный prepare_raise: сайт покажет под ответом карточку. */
   draft?: RaiseDraft
+  /** Причина отказа по правилу compa-ratio. */
+  refusal?: string
 }
 
 /** Выполняет одну функцию, о которой попросила модель. `sent` это аргументы, которые вернутся модели: только проверенные, иначе {}. */
@@ -759,13 +765,13 @@ async function runTool(name: string, rawArguments: unknown, db: Db, now: () => D
     }
     if (prepared === null) return failed('Данных пока нет', sent)
     // Отказ по правилу compa-ratio: черновика нет, модель получает причину.
-    if (!prepared.ok) return failed(prepared.error, sent)
-    const { draft } = prepared
+    if (!prepared.ok) return { ...failed(prepared.error, sent), refusal: prepared.error }
+    const { draft, compaRatio } = prepared
     // units: null (подразделений в списке нет), сайт подпишет журнал по имени функции.
     return {
       sent,
       entry: { name, arguments: sent, ok: true, units: null, error: null },
-      content: toolContent(showDraft(draft)),
+      content: toolContent(showDraft(draft, compaRatio)),
       draft,
     }
   }
@@ -820,6 +826,23 @@ export async function consult(
   ]
   const calls: ConsultantCall[] = []
   const drafts: RaiseDraft[] = []
+  let refusal: string | undefined
+
+  const answered = (answer: string): ConsultResult => {
+    // Один и тот же черновик (подразделение и процент) показываем один раз.
+    const shown = drafts.filter((draft, index) => drafts.findLastIndex((other) => other.unit === draft.unit && other.percent === draft.percent) === index)
+    return {
+      kind: 'ok',
+      response: { answer, calls, ...(shown.length > 0 ? { drafts: shown } : {}), memory: { enabled: remembered !== null, earlier: memory?.total ?? 0 } },
+    }
+  }
+  // Модель не дала пригодного текста. Если заявка уже решена кодом (черновик или отказ по правилу),
+  // результат не теряется: вместо текста модели отвечаем своей фразой.
+  const giveUp = (kind: 'unavailable' | 'bad-answer'): ConsultResult => {
+    if (drafts.length > 0) return answered(DRAFT_READY_ANSWER)
+    if (refusal) return answered(`Черновик не подготовлен. ${refusal}.`)
+    return { kind }
+  }
 
   // Если проверка отвергла ответ, модели даётся одна повторная попытка уже без функций (+1 круг).
   let maxSteps = MAX_STEPS
@@ -840,13 +863,13 @@ export async function consult(
     } catch (error) {
       // В том числе исчерпанный бесплатный лимит. Подробности только в журнал, не наружу.
       console.error(error)
-      return { kind: 'unavailable' }
+      return giveUp('unavailable')
     }
 
     const message = readMessage(raw)
     if (!message) {
       console.warn('Ответ модели не разобран')
-      return { kind: 'bad-answer' }
+      return giveUp('bad-answer')
     }
 
     const requested = message.toolCalls.slice(0, MAX_CALLS_PER_STEP)
@@ -856,7 +879,7 @@ export async function consult(
         // Например, finish_reason «length»: рассуждение съело все токены и на ответ не осталось.
         const choice = isRecord(raw) && Array.isArray(raw.choices) && isRecord(raw.choices[0]) ? raw.choices[0] : null
         console.warn(`Пустой ответ модели, finish_reason: ${String(choice?.finish_reason)}`)
-        return { kind: 'bad-answer' }
+        return giveUp('bad-answer')
       }
       // Допустимые числа: те, что вернула функция, те, что назвал сам пользователь, и те, что стоят в памяти.
       const problem = answerProblem(answer, [
@@ -869,7 +892,7 @@ export async function consult(
       if (problem) {
         // Сам ответ в журнал сервера (данные синтетические): без него не разобрать, ошибка это модели или защиты.
         console.warn(`Ответ модели отвергнут: ${problem}`, JSON.stringify(answer))
-        if (mustAnswer) return { kind: 'bad-answer' }
+        if (mustAnswer) return giveUp('bad-answer')
         mustAnswer = true
         maxSteps = step + 2
         messages.push(
@@ -881,12 +904,7 @@ export async function consult(
         )
         continue
       }
-      // Один и тот же черновик (подразделение и процент) показываем один раз.
-      const shown = drafts.filter((draft, index) => drafts.findLastIndex((other) => other.unit === draft.unit && other.percent === draft.percent) === index)
-      return {
-        kind: 'ok',
-        response: { answer, calls, ...(shown.length > 0 ? { drafts: shown } : {}), memory: { enabled: remembered !== null, earlier: memory?.total ?? 0 } },
-      }
+      return answered(answer)
     }
 
     // Сначала проверяем и выполняем, потом возвращаем модели ровно то, что выполнено:
@@ -895,10 +913,11 @@ export async function consult(
     const results: ChatMessage[] = []
     for (const call of requested) {
       const name = typeof call.name === 'string' ? call.name : ''
-      const { sent, entry, content, draft } = await runTool(name, call.arguments, db, now, remembered?.memory)
+      const { sent, entry, content, draft, refusal: refused } = await runTool(name, call.arguments, db, now, remembered?.memory)
       echoed.push({ id: call.id, type: 'function', function: { name, arguments: sent } })
       calls.push(entry)
       if (draft) drafts.push(draft)
+      if (refused) refusal = refused
       results.push({ role: 'tool', tool_call_id: call.id, content })
     }
 

@@ -44,7 +44,8 @@ export function raiseRefusal(unit: string, percent: number, compaRatio: number |
   return `Повышение на ${formatPercent(percent)} не проходит: compa-ratio подразделения «${unit}» ${shown}, а при ${formatRatio(RAISE_CAP_COMPA)} и выше в заявке можно не больше ${RAISE_CAP_PERCENT} %`
 }
 
-export type Prepared = { ok: true; draft: RaiseDraft } | { ok: false; error: string }
+/** compaRatio идёт рядом с черновиком, а не в нём: модели он нужен, чтобы назвать его, не угадывая. */
+export type Prepared = { ok: true; draft: RaiseDraft; compaRatio: number | null } | { ok: false; error: string }
 
 /**
  * Единственное место, где рождается черновик: и для функции prepare_raise, и для «Подтвердить».
@@ -62,7 +63,7 @@ export async function raiseDraft(db: Db, { unit, percent }: RaiseArgs): Promise<
   const cost = indexCost(row.fot, percent)
   // Округление до тенге, как в pay_scenario (там сначала round, потом формат).
   const draft = { unit, percent, payrollPerMonth: Math.round(row.fot), costPerMonth: Math.round(cost.perMonth), costPerYear: Math.round(cost.perYear) }
-  return { ok: true, draft }
+  return { ok: true, draft, compaRatio: row.compaRatio }
 }
 
 /** Номер для показа: «RZ-» и шесть цифр. Он нигде не сохраняется. */
