@@ -12,6 +12,7 @@ import {
   PREPARE_RAISE_TOOL,
   type ChatModel,
   type ChatRequest,
+  DRAFT_READY_ANSWER,
 } from './consultant.ts'
 import type { Db } from './db.ts'
 import { indexCost, payScenario } from './hr-scenarios.ts'
@@ -269,11 +270,18 @@ describe('проверка ответа: заявку оформляет не к
     expect(body.drafts).toHaveLength(1)
   })
 
-  it('если модель настаивает, что заявка оформлена, пользователь ответа не видит (502)', async () => {
+  it('если модель настаивает, что заявка оформлена, её слов пользователь не видит: вместо них фраза кода и карточка', async () => {
     const { ai } = fakeModel(toolCallReply({ unit: 'ТОиР', percent: 10 }), textReply('Заявка оформлена.'), textReply('Заявка принята и отправлена.'))
-    const response = await setup(ai).ask('Оформи заявку на повышение окладов в ТОиР на 10 %')
-    expect(response.status).toBe(502)
-    expect(JSON.stringify(await response.json())).not.toContain('принята')
+    const response = await setup(ai).ask('Подготовь заявку: ТОиР, 10 %')
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as ConsultantResponse
+    expect(body.answer).toBe(DRAFT_READY_ANSWER)
+    expect(body.drafts).toHaveLength(1)
+  })
+
+  it('без черновика такие слова по-прежнему дают 502', async () => {
+    const { ai } = fakeModel(textReply('Заявка оформлена.'), textReply('Заявка принята.'))
+    expect((await setup(ai).ask('Заявка готова?')).status).toBe(502)
   })
 })
 
@@ -285,7 +293,7 @@ describe('POST /api/raise-requests (кнопка «Подтвердить»)', (
     const body = (await response.json()) as RaiseRequestResponse
     expect(body).toMatchObject({ ok: true, demo: true })
     expect(body.number).toMatch(/^RZ-\d{6}$/)
-    expect({ ok: true, draft: body.draft }).toEqual(await raiseDraft(db, { unit: 'ТОиР', percent: 10 }))
+    expect(await raiseDraft(db, { unit: 'ТОиР', percent: 10 })).toMatchObject({ ok: true, draft: body.draft })
   })
 
   it('сумма в подтверждении совпадает с суммой черновика, который показывал консультант', async () => {
@@ -474,5 +482,53 @@ describe('ДЗ 17: где compa-ratio 1,00 и выше, повышение в з
     const prompt = requests[0].messages[0].content as string
     expect(prompt).toContain('сам не решай')
     expect(prompt).toContain('назови причину из её ошибки')
+  })
+})
+
+describe('черновик не теряется, если модель не дала пригодного текста', () => {
+  const call = () => toolCallReply({ unit: 'ТОиР', percent: 10 })
+
+  it.each([
+    ['дважды называет число, которого нет в данных', [textReply('Это 777 ₸.'), textReply('Всё равно 777 ₸.')]],
+    ['отвечает пустым текстом', [textReply('')]],
+    ['присылает неразбираемый ответ', [{ choices: [] }]],
+  ])('модель %s: 200, фраза кода и карточка', async (_, replies) => {
+    const { ai } = fakeModel(call(), ...replies)
+    const response = await setup(ai).ask('Подготовь заявку: ТОиР, 10 %')
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as ConsultantResponse
+    expect(body.answer).toBe(DRAFT_READY_ANSWER)
+    expect(body.drafts).toEqual([expect.objectContaining({ unit: 'ТОиР', percent: 10 })])
+  })
+
+  it('модель упала после вызова функции (лимит): карточка остаётся', async () => {
+    let step = 0
+    const ai: ChatModel = {
+      async run() {
+        if (step++ === 0) return call()
+        throw new Error('лимит исчерпан')
+      },
+    }
+    const response = await setup(ai).ask('Подготовь заявку: ТОиР, 10 %')
+    expect(response.status).toBe(200)
+    expect(((await response.json()) as ConsultantResponse).drafts).toHaveLength(1)
+  })
+
+  it('отказ по правилу и негодный текст: причину называет код', async () => {
+    const { ai } = fakeModel(toolCallReply({ unit: 'Бэк-офис', percent: 6 }), textReply('Это 777 ₸.'), textReply('777 ₸.'))
+    const response = await setup(ai).ask('Подготовь заявку: Бэк-офис, 6 %')
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as ConsultantResponse
+    expect(body.answer).toContain('Черновик не подготовлен.')
+    expect(body.answer).toContain('не больше 5 %')
+    expect(body).not.toHaveProperty('drafts')
+  })
+
+  it('модель получает compa-ratio и может назвать его в ответе', async () => {
+    const answer = 'Черновик готов, compa-ratio подразделения 0,85.'
+    const { ai, requests } = fakeModel(call(), textReply(answer))
+    const response = await setup(ai).ask('Подготовь заявку: ТОиР, 10 %')
+    expect(lastToolContent(requests[1]).compa_ratio).toBe('0,85')
+    expect(((await response.json()) as ConsultantResponse).answer).toBe(answer)
   })
 })
