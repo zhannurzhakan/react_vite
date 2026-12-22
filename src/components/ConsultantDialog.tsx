@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bot } from 'lucide-react'
-import type { ConsultantCall, ConsultantExchange, RaiseDraft } from '../../shared/api.ts'
+import type { ConsultantCall } from '../../shared/api.ts'
 import { CONSULTANT_MAX_QUESTION } from '../../shared/types.ts'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -8,11 +8,9 @@ import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { askConsultant, fetchConsultantHistory } from '../api.ts'
+import { mergeHistory, type Shown } from '../mergeHistory.ts'
 import { RaiseDraftCard } from './RaiseDraftCard.tsx'
 import { TopicHints } from './TopicHints.tsx'
-
-/** Запись из истории или только что полученный ответ (id < 0, до следующей загрузки истории). */
-type Shown = ConsultantExchange & { saved?: boolean; drafts?: RaiseDraft[] }
 
 const formatWhen = (iso: string) =>
   new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -71,8 +69,8 @@ export function ConsultantDialog() {
     fetchConsultantHistory(controller.signal)
       .then((history) => {
         if (controller.signal.aborted) return
-        // Свежие ответы, которые сервер запомнил, уже пришли в истории; остаются только не запомненные.
-        setExchanges((current) => [...history.messages, ...current.filter((item) => item.id < 0 && !item.saved)])
+        // Запомненные ответы приходят из истории, черновики заявок и не запомненные ответы берутся из показанного.
+        setExchanges((current) => mergeHistory(history.messages, current))
         setServerTotal(history.total)
       })
       .catch(() => {
@@ -209,7 +207,7 @@ export function ConsultantDialog() {
                 </h3>
                 <ol className="grid max-h-80 gap-4 overflow-y-auto rounded-md border p-3">
                   {exchanges.map((item) => (
-                    <li key={item.id} className="grid gap-1.5">
+                    <li key={item.key ?? item.id} className="grid gap-1.5">
                       <p className="text-sm">
                         <span className="mr-2 text-xs text-muted-foreground tabular-nums">{formatWhen(item.createdAt)}</span>
                         <span className="font-medium">{item.question}</span>
