@@ -20,6 +20,7 @@ import {
   MODEL,
   PAY_GAP_COST_TOOL,
   PAY_SCENARIO_TOOL,
+  PREPARE_RAISE_TOOL,
   payGapCost,
   UNAVAILABLE,
 } from './consultant.ts'
@@ -84,7 +85,7 @@ describe('POST /api/consultant', () => {
     expect(response.status).toBe(200)
 
     const first = requests[0]
-    expect(first.tools).toEqual([FIND_UNITS_TOOL, PAY_GAP_COST_TOOL, GET_HR_DATA_TOOL, PAY_SCENARIO_TOOL, GET_TIME_TOOL])
+    expect(first.tools).toEqual([FIND_UNITS_TOOL, PAY_GAP_COST_TOOL, GET_HR_DATA_TOOL, PAY_SCENARIO_TOOL, PREPARE_RAISE_TOOL, GET_TIME_TOOL])
     expect(first.tools[0].type).toBe('function')
     expect(first.tools[0].function.name).toBe('find_units')
     expect(first.tools[0].function.description).toBe(

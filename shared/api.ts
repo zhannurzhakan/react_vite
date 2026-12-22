@@ -56,10 +56,37 @@ export interface ConsultantCall {
   error: string | null
 }
 
+/**
+ * Черновик заявки на повышение окладов, который подготовила функция prepare_raise. Заявки это ещё нет:
+ * она создаётся только отдельным запросом «Подтвердить», и сумму сервер тогда считает заново.
+ */
+export interface RaiseDraft {
+  unit: string
+  /** Целое число процентов, 1–20. */
+  percent: number
+  /** ФОТ подразделения в месяц, ₸. */
+  payrollPerMonth: number
+  /** Добавка к ФОТ в месяц, ₸ (округлено до тенге). */
+  costPerMonth: number
+  costPerYear: number
+}
+
+/** Ответ на «Подтвердить». Заявка демонстрационная и нигде не хранится. */
+export interface RaiseRequestResponse {
+  ok: true
+  demo: true
+  /** Номер для показа на сайте, например RZ-483920. */
+  number: string
+  /** Подразделение, процент и суммы, как их заново посчитал сервер. */
+  draft: RaiseDraft
+}
+
 export interface ConsultantResponse {
   answer: string
   /** Пусто, если модель не вызывала функцию. */
   calls: ConsultantCall[]
+  /** Черновики заявок из этого ответа; поля нет, если модель их не готовила. */
+  drafts?: RaiseDraft[]
   memory: {
     /** false: идентификатора нет или база памяти недоступна, этот вопрос не запомнен и прошлых модель не видела. */
     enabled: boolean

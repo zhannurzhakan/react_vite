@@ -3,6 +3,7 @@ import { reseed } from './admin.ts'
 import { handleConsultant, handleHistory } from './consultant.ts'
 import type { Env } from './env.ts'
 import { fail, json } from './http.ts'
+import { handleRaiseRequest } from './raise.ts'
 import { ensureSeeded } from './seed/index.ts'
 import { getSummary } from './summary.ts'
 
@@ -54,6 +55,8 @@ export default {
           return await handleConsultant(request, env)
         case '/api/consultant/history':
           return await handleHistory(request, env)
+        case '/api/raise-requests':
+          return await handleRaiseRequest(request, env)
         case '/api/admin/reseed':
           return await reseed(request, env)
         case '/api/import':

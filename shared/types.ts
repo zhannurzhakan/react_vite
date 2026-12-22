@@ -41,5 +41,9 @@ export interface Snapshot {
 /** Названия подразделений. Совпадают с org_units в базе (это проверяет worker/consultant.test.ts). */
 export const UNIT_NAMES = ['Бортпроводники', 'Наземная служба', 'ТОиР', 'Коммерция', 'Бэк-офис'] as const
 
+/** Заявка на повышение окладов (функция prepare_raise): на сколько процентов можно поднять, целое число. */
+export const MIN_RAISE_PERCENT = 1
+export const MAX_RAISE_PERCENT = 20
+
 /** Самый длинный вопрос консультанту, в символах. */
 export const CONSULTANT_MAX_QUESTION = 500
