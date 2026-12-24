@@ -58,14 +58,24 @@ export async function payScenario(db: Db, args: ScenarioArgs) {
 
   if (args.kind === 'index') {
     const percent = args.percent ?? 0
-    const units = rows.map((row) => ({
-      name: row.name,
-      payroll_per_month: money(row.fot),
-      cost_per_month: money(indexCost(row.fot, percent).perMonth),
-      cost_per_year: money(indexCost(row.fot, percent).perYear),
-      average_salary_after: money(row.averageSalary === null ? null : row.averageSalary * (1 + percent / 100)),
-    }))
-    const perMonth = rows.reduce((total, row) => total + indexCost(row.fot, percent).perMonth, 0)
+    // Всё, что растёт вместе с окладами: ФОТ, средний оклад и compa-ratio умножаются на один коэффициент.
+    const factor = 1 + percent / 100
+    const raised = (fot: number, averageSalary: number | null, compaRatio: number | null) => ({
+      payroll_per_month: money(fot),
+      payroll_per_month_after: money(fot + indexCost(fot, percent).perMonth),
+      payroll_per_year: money(fot * 12),
+      payroll_per_year_after: money((fot + indexCost(fot, percent).perMonth) * 12),
+      average_salary: money(averageSalary),
+      average_salary_after: money(averageSalary === null ? null : averageSalary * factor),
+      compa_ratio: formatRatio(compaRatio),
+      compa_ratio_after: formatRatio(compaRatio === null ? null : compaRatio * factor),
+      cost_per_month: money(indexCost(fot, percent).perMonth),
+      cost_per_year: money(indexCost(fot, percent).perYear),
+    })
+    const units = rows.map((row) => ({ name: row.name, ...raised(row.fot, row.averageSalary, row.compaRatio) }))
+    // Итог по тем подразделениям, что вошли в ответ: по всей компании берём готовые средние из сводки.
+    const fot = rows.reduce((total, row) => total + row.fot, 0)
+    const whole = args.unit === undefined ? summary.total : rows[0]
     return {
       kind: 'index',
       period: { as_of },
@@ -73,7 +83,7 @@ export async function payScenario(db: Db, args: ScenarioArgs) {
       raise_percent: formatPercent(percent),
       found: units.length,
       units,
-      total: { cost_per_month: money(perMonth), cost_per_year: money(perMonth * 12) },
+      total: raised(fot, whole?.averageSalary ?? null, whole?.compaRatio ?? null),
     }
   }
 
