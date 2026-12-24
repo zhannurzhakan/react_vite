@@ -18,8 +18,8 @@ const CLIENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 /** Идентификатор браузера: UUID. Это не пароль и не личные данные, но и не угадывается. */
 export const isClientId = (value: unknown): value is string => typeof value === 'string' && CLIENT_ID.test(value)
 
-/** Обмен для модели: без журнала вызовов. */
-export type RememberedExchange = Pick<ConsultantExchange, 'createdAt' | 'question' | 'answer'>
+/** Обмен для модели. `calls` есть у последних обменов и сводки: по ним видно, что и по какому подразделению считалось. */
+export type RememberedExchange = Pick<ConsultantExchange, 'createdAt' | 'question' | 'answer'> & { calls?: ConsultantCall[] }
 
 export interface MemoryContext {
   /** Всего обменов у этого пользователя. */
@@ -84,12 +84,14 @@ export async function loadContext(db: Db, clientId: string): Promise<MemoryConte
   const total = await countFor(db, clientId)
   const { results } = await db
     .prepare(
-      'SELECT created_at, question, answer FROM consultant_messages WHERE client_id = ? ORDER BY id DESC LIMIT ?',
+      'SELECT created_at, question, answer, calls FROM consultant_messages WHERE client_id = ? ORDER BY id DESC LIMIT ?',
     )
     .bind(clientId, RECENT_EXCHANGES + DIGEST_EXCHANGES)
-    .all<Pick<Row, 'created_at' | 'question' | 'answer'>>()
+    .all<Pick<Row, 'created_at' | 'question' | 'answer' | 'calls'>>()
 
-  const latest = results.map((row) => ({ createdAt: row.created_at, question: row.question, answer: row.answer })).reverse()
+  const latest = results
+    .map((row) => ({ createdAt: row.created_at, question: row.question, answer: row.answer, calls: parseCalls(row.calls) }))
+    .reverse()
   const recent = latest.slice(-RECENT_EXCHANGES)
   const older = latest.slice(0, latest.length - recent.length)
   return { total, recent, older, hidden: Math.max(0, total - latest.length) }

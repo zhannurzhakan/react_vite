@@ -31,6 +31,8 @@ export const HR_DATA_TOPICS = [
   'productivity',
   'benefits',
   'critical_roles',
+  'grades',
+  'last_year',
 ] as const
 export type HrTopicId = (typeof HR_DATA_TOPICS)[number]
 
@@ -166,6 +168,55 @@ const structure: TopicFn = (people, c) => {
     average_tenure_years: formatDecimal(round(avg(tenures), 1)),
     leaders_g4_g5: formatNumber(leaders.length),
     employees_per_leader: formatDecimal(round(leaders.length > 0 ? (now.length - leaders.length) / leaders.length : null, 1)),
+  }
+}
+
+/** Оклады по грейдам: чтобы сравнить одинаковые грейды между подразделениями. */
+const grades: TopicFn = (people, c) => {
+  const now = active(people, c)
+  const view = (own: Person[]) => ({
+    headcount: formatNumber(own.length),
+    average_salary: formatMoney(round(avg(own.map((person) => person.salary)))),
+    compa_ratio: formatRatio(avg(own.map((person) => person.salary / person.salary_mid))),
+  })
+  return { ...view(now), by_grade: GRADES.map((grade) => ({ grade, ...view(now.filter((person) => person.grade === grade)) })) }
+}
+
+/** Даты и периоды словами и цифрами: модель вправе повторить только то, что есть в результате. */
+export const DATA_PERIOD = 'декабрь 2025 – ноябрь 2026'
+export const PREVIOUS_PERIOD = 'декабрь 2024 – ноябрь 2025'
+const YEAR_AGO_LABEL = '30 ноября 2025 года (30.11.2025)'
+
+/** Чего за прошлый период в базе нет. Список для пользователя: по нему можно догенерировать данные. */
+export const NOT_AVAILABLE_LAST_YEAR = [
+  'увольнения и текучесть',
+  'ФОТ и бюджет по месяцам',
+  'численность по месяцам',
+  'наём и адаптация',
+  'отсутствия, сверхурочные и отпуска',
+  'обучение и повышения',
+  'опросы (eNPS, вовлечённость), выручка и производительность',
+  'compa-ratio (вилки того года) и грейды сотрудников на тот момент',
+  'рыночные оклады и льготы того года',
+]
+
+/**
+ * Что действительно есть про прошлый год: два «снимка» на 30.11.2025. Численность считается по датам приёма и увольнения,
+ * оклад год назад хранится только у тех, кто тогда работал и есть в базе; грейд у них нынешний.
+ */
+const lastYear: TopicFn = (people, c) => {
+  const before = monthEnd(addMonths(c.months[0], -1))
+  const compared = active(people, c).filter((person) => person.x.salary_prev !== null)
+  const salaries = (own: Person[]) => ({
+    people_compared: formatNumber(own.length),
+    average_salary_year_ago: formatMoney(round(avg(own.map((person) => person.x.salary_prev!)))),
+    average_salary_same_people_now: formatMoney(round(avg(own.map((person) => person.salary)))),
+  })
+  return {
+    headcount_year_ago: formatNumber(headcountOn(people, before)),
+    headcount_now: formatNumber(active(people, c).length),
+    ...salaries(compared),
+    by_current_grade: GRADES.map((grade) => ({ grade, ...salaries(compared.filter((person) => person.grade === grade)) })),
   }
 }
 
@@ -525,6 +576,11 @@ const TOPICS: Record<HrTopicId, { run: TopicFn; method: string }> = {
   productivity: { run: productivity, method: 'Выручка условно распределена по подразделениям, за 12 месяцев (четыре квартала). Индекс производительности: 100 — базовый уровень' },
   benefits: { run: benefits, method: 'Работающие на последний день периода; стоимость льготы на человека в месяц одинакова по компании' },
   critical_roles: { run: criticalRoles, method: 'Работающие на последний день периода; критичность и наличие преемника отмечены в данных сотрудника' },
+  grades: { run: grades, method: 'Работающие на последний день периода; средний оклад и compa-ratio по грейдам G1–G5. «—» значит, что в этом грейде никого нет' },
+  last_year: {
+    run: lastYear,
+    method: `Данные есть только за ${DATA_PERIOD}. Полных данных за тот же период прошлого года (${PREVIOUS_PERIOD}) нет. Есть только значения на ${YEAR_AGO_LABEL}: численность и оклад тех же сотрудников, по нынешнему грейду`,
+  },
 }
 
 export async function hrData(db: Db, topic: HrTopicId, unit?: string) {
@@ -536,6 +592,8 @@ export async function hrData(db: Db, topic: HrTopicId, unit?: string) {
     topic,
     period: { from: c.months[0], to: c.lastMonth, as_of: c.asOf },
     method,
+    // Только для прошлого года: что именно отсутствует, чтобы модель это назвала, а не придумала.
+    ...(topic === 'last_year' ? { full_period_available: false, not_available: NOT_AVAILABLE_LAST_YEAR } : {}),
     found: units.length,
     units: units.map((item) => ({ name: item.name, ...run(c.people.filter((person) => person.unit_id === item.id), c) })),
     // Итог по всей компании считается кодом и не зависит от фильтра: модель не должна складывать подразделения сама.
